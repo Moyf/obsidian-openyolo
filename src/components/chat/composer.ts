@@ -2,6 +2,13 @@ import type { AttachedNote } from './NotePicker'
 
 export type SubmitResult = 'accepted' | 'busy' | 'failed'
 
+export type ComposerAttachment =
+  (AttachedNote & { kind?: never }) | { kind: 'vault-path'; path: string }
+
+export function hasSlashCommandPrefix(text: string): boolean {
+  return text.trimStart().startsWith('/')
+}
+
 export type ComposerDraft<TImage, TNote, TExternalFile> = {
   text: string
   images: TImage[]

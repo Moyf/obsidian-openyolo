@@ -1,7 +1,3 @@
-import { join } from 'path'
-import { pathToFileURL } from 'url'
-
-import type { ContentBlock } from '@agentclientprotocol/sdk/unstable'
 import type { App } from 'obsidian'
 import { Notice } from 'obsidian'
 import { memo, useCallback, useEffect, useState } from 'react'
@@ -14,15 +10,15 @@ import { useSettings } from '../../contexts/settings-context'
 import { saveConversationLog } from '../../core/chatLog'
 import type { ChatSessionState } from '../../types/chat'
 
-import ChatInput, { AttachedNote, InputImage } from './ChatInput'
-import type { SubmitResult } from './composer'
-import {
-  type EditorSelectionInbox,
-  type EditorSelectionSnapshot,
-  selectionPrompt,
+import ChatInput, { InputImage } from './ChatInput'
+import type { ComposerAttachment, SubmitResult } from './composer'
+import type {
+  EditorSelectionInbox,
+  EditorSelectionSnapshot,
 } from './editorSelection'
 import { FrameBatcher } from './frameBatcher'
 import TodoPanel from './PlanView'
+import { buildPromptBlocks } from './promptBlocks'
 import { skillPrompt } from './skillReferences'
 import SubagentBrowser from './SubagentBrowser'
 import Timeline from './Timeline'
@@ -30,47 +26,6 @@ import Timeline from './Timeline'
 function vaultBasePath(app: App): string {
   const adapter = app.vault.adapter as { getBasePath?: () => string }
   return typeof adapter.getBasePath === 'function' ? adapter.getBasePath() : ''
-}
-
-function mimeTypeFor(_name: string): string {
-  // opencode 只会把 text/plain 附件的内容内联进提示词（其余 MIME 会变成
-  // base64 文件附件，多数模型无法读取），因此文本附件统一用 text/plain。
-  return 'text/plain'
-}
-
-function buildPromptBlocks(
-  text: string,
-  images: InputImage[],
-  notes: AttachedNote[],
-  basePath: string,
-  selection?: EditorSelectionSnapshot,
-): ContentBlock[] {
-  const blocks: ContentBlock[] = []
-  if (text) {
-    blocks.push({ type: 'text', text })
-  }
-  if (selection) blocks.push({ type: 'text', text: selectionPrompt(selection) })
-  for (const image of images) {
-    blocks.push({
-      type: 'image',
-      data: image.data,
-      mimeType: image.mimeType,
-    })
-  }
-  for (const note of notes) {
-    const absolutePath = note.absolute
-      ? note.path
-      : basePath
-        ? join(basePath, note.path)
-        : note.path
-    blocks.push({
-      type: 'resource_link',
-      uri: pathToFileURL(absolutePath).href,
-      name: note.name,
-      mimeType: mimeTypeFor(note.name),
-    })
-  }
-  return blocks
 }
 
 function ErrorBanner({ error }: { error: string }) {
@@ -140,17 +95,18 @@ function SessionPanel({
     async (
       text: string,
       images: InputImage[],
-      notes: AttachedNote[],
+      attachments: ComposerAttachment[],
       editorSelection?: EditorSelectionSnapshot,
       skillIds?: string[],
     ): Promise<SubmitResult> => {
       const blocks = buildPromptBlocks(
         skillPrompt(text, skillIds ?? []),
         images,
-        notes,
+        attachments,
         vaultBasePath(app),
         editorSelection,
       )
+      if (!blocks) return 'failed'
       const result = await service.submit(tabId, text, blocks)
       if (result === 'accepted') {
         void inputHistory.append(text).catch((error) => {

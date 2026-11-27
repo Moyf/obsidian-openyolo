@@ -17,6 +17,7 @@ export function VaultFilePicker({
   onPick: (file: TFile) => void
 }) {
   const { t } = useLanguage()
+  const pathOnlyLabel = t('chat.vaultFilePathOnly', 'Path only')
   const activeRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
@@ -32,7 +33,7 @@ export function VaultFilePicker({
         aria-label={t('chat.vaultFiles', 'Vault files')}
       >
         {files.map((file, index) => {
-          const supported = isTextAttachmentName(file.name)
+          const pathOnly = !isTextAttachmentName(file.name)
           return (
             <button
               key={file.path}
@@ -42,15 +43,15 @@ export function VaultFilePicker({
               role="option"
               tabIndex={-1}
               aria-selected={activeIndex === index}
-              aria-disabled={!supported}
+              aria-label={
+                pathOnly ? `${file.path} (${pathOnlyLabel})` : undefined
+              }
               title={file.path}
               className={`yolo-popover-item yolo-acp-command-item${
                 activeIndex === index ? ' is-active' : ''
               }`}
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                if (supported) onPick(file)
-              }}
+              onClick={() => onPick(file)}
             >
               <span className="yolo-acp-command-item__content">
                 <span className="yolo-acp-command-item__label">
@@ -59,15 +60,12 @@ export function VaultFilePicker({
                 <span className="yolo-acp-command-desc">
                   {file.parent?.path ?? '/'}
                 </span>
-                {!supported ? (
-                  <span className="yolo-acp-command-desc">
-                    {t(
-                      'chat.vaultFileUnsupported',
-                      'Only text files can be attached here.',
-                    )}
-                  </span>
-                ) : null}
               </span>
+              {pathOnly ? (
+                <span className="yolo-acp-path-only-label">
+                  {pathOnlyLabel}
+                </span>
+              ) : null}
             </button>
           )
         })}
