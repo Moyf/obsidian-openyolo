@@ -246,6 +246,12 @@ export class AcpSessionService {
     return this.client?.agentInfo ?? null
   }
 
+  async listUserSkills() {
+    const client = this.client
+    const skills = await client?.listUserSkills?.()
+    return client === this.client ? (skills ?? []) : []
+  }
+
   getAgentCapabilities(): AgentCapabilities {
     return this.client?.agentCapabilities ?? {}
   }

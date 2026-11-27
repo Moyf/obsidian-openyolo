@@ -30,11 +30,25 @@ Obsidian / OpenYOLO ←→ ACP ←→ opencode ←→ AI model
 
 ## Get started
 
+### Ask about selected text
+
+Select text in a Markdown editor and click the OpenYOLO ribbon icon or run an **Open chat** hotkey while the editor still has focus. An untouched draft gets a **Selected text** chip without changing what you typed. If chat is already visible, your draft already contains text, or the command palette has taken focus, use **Attach selection to OpenYOLO draft** from the editor context menu or the **Attach editor selection to chat draft** command. Simply clicking into the sidebar does not capture a selection.
+
+The chip holds a copy of exactly what you selected, including unsaved edits and partial lines. It stays the same when you edit or switch notes. The separate **Attach current note** setting still controls the whole-note chip; removing either chip does not affect the other. To capture again after removing the excerpt, start a new draft. Type a prompt and send it when ready.
+
 For manual installation, download `main.js`, `manifest.json`, and `styles.css` from the [latest release](https://github.com/Kamijoucen/obsidian-openyolo/releases/latest). Place them in `.obsidian/plugins/openyolo/` in your vault, then enable OpenYOLO under **Settings → Community plugins**.
 
 Install [opencode](https://opencode.ai) and run `opencode auth login` to configure a model provider. You're ready to start chatting.
 
 If OpenYOLO cannot find opencode, set its executable path in the plugin settings.
+
+### Reference a skill in a draft
+
+With native Windows OpenCode V2 connected, type `/` at the start of the draft or after whitespace, then type part of a skill ID. Use **↑/↓** and **Enter** or **Tab** to insert a highlighted `[skill:ID]` reference at the caret. **Esc** closes the picker; **Backspace** at the reference or **Undo** removes it. Choosing a result does not send anything. At the draft head, **Commands** and **Skills** are separate, even if both contain the same name.
+
+The picker reads bounded metadata from the user skill directories, in [OpenCode order](https://opencode.ai/docs/skills#precedence): `.claude/skills`, `.agents/skills`, then the OpenCode user config's `skill` and `skills` directories. It supports ordinary files, direct local manifest links, and per-skill junctions or symlinks to a local directory with a regular `SKILL.md`. It does not scan linked roots or groups, remote shares, project/vault locations, or extra configured catalogs. The picker supports IDs up to 128 letters, marks, digits, dots, underscores, or hyphens, and standard native `opencode`/`opencode2` Windows launches with no extra ACP arguments.
+
+On send, OpenYOLO asks OpenCode to load the exact selected IDs through the normal text prompt. The plugin does not send skill contents or bypass OpenCode permissions. Genuine leading commands still follow OpenCode's rules; commands such as `/compact` may ignore their arguments.
 
 ## Access and permissions
 

@@ -3111,20 +3111,59 @@ button.yolo-assistant-message-metadata-toggle:hover {
   gap: var(--size-4-1);
 }
 
-.yolo-acp-textarea {
-  height: var(--yolo-composer-height, auto);
+.yolo-acp-textarea,
+.yolo-acp-skill-mirror {
+  box-sizing: border-box;
+  display: block;
   width: 100%;
   border: none;
-  background: transparent;
-  resize: none;
   padding: 0 2px;
-  min-height: calc(var(--font-ui-small) * 3);
-  max-height: 160px;
-  font-family: inherit;
+  font: inherit;
   font-size: var(--font-ui-small);
   line-height: 1.5;
+  letter-spacing: normal;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  tab-size: 8;
+  overflow: auto;
+}
+
+.yolo-acp-textarea {
+  position: relative;
+  height: var(--yolo-composer-height, auto);
+  background: transparent;
+  resize: none;
+  min-height: calc(var(--font-ui-small) * 3);
+  max-height: 160px;
   color: var(--text-normal);
   box-shadow: none;
+}
+
+.yolo-acp-skill-mirror {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: var(--yolo-skill-mirror-width, 100%);
+  height: var(--yolo-skill-mirror-height, 100%);
+  overflow: hidden;
+  pointer-events: none;
+  color: transparent;
+}
+
+.yolo-acp-skill-mirror mark {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  font: inherit;
+  color: transparent;
+  background: color-mix(in srgb, var(--interactive-accent) 24%, transparent);
+  border-radius: 3px;
+  box-shadow: inset 0 -1px var(--interactive-accent);
+}
+
+.yolo-acp-slash-heading {
+  padding: var(--size-2-2) var(--size-4-2);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
 }
 
 .yolo-acp-textarea:focus {

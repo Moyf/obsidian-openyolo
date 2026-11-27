@@ -3,6 +3,7 @@ import React from 'react'
 import { Root, createRoot } from 'react-dom/client'
 
 import ChatApp from './components/chat/ChatApp'
+import { EditorSelectionInbox } from './components/chat/editorSelection'
 import { AppProvider } from './contexts/app-context'
 import { InputHistoryProvider } from './contexts/input-history-context'
 import { LanguageProvider } from './contexts/language-context'
@@ -12,6 +13,7 @@ import YoloPlugin, { CHAT_VIEW_TYPE } from './main'
 import { YOLO_ICON_ID } from './yoloIcon'
 
 export class ChatView extends ItemView {
+  readonly selectionInbox = new EditorSelectionInbox()
   private root: Root | null = null
 
   constructor(
@@ -55,7 +57,10 @@ export class ChatView extends ItemView {
           <LanguageProvider>
             <ServiceProvider service={this.plugin.getSessionService()}>
               <InputHistoryProvider value={this.plugin.inputHistory}>
-                <ChatApp onOpenSettings={() => this.plugin.openSettings()} />
+                <ChatApp
+                  onOpenSettings={() => this.plugin.openSettings()}
+                  selectionInbox={this.selectionInbox}
+                />
               </InputHistoryProvider>
             </ServiceProvider>
           </LanguageProvider>
@@ -65,6 +70,7 @@ export class ChatView extends ItemView {
   }
 
   async onClose(): Promise<void> {
+    this.selectionInbox.discardPending()
     this.root?.unmount()
     this.root = null
   }

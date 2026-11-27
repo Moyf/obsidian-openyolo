@@ -30,11 +30,25 @@ Obsidian / OpenYOLO ←→ ACP ←→ opencode ←→ AI 模型
 
 ## 开始使用
 
+### 询问编辑器选区
+
+在 Markdown 编辑器里选中文字，然后点击 OpenYOLO 功能区图标，或在编辑器仍有焦点时按下 **打开对话** 的快捷键。空草稿会显示「选中文字」标签，不会修改输入框内容。如果侧栏已经打开、草稿已有文字，或命令面板已接管焦点，可使用编辑器右键菜单里的 **将选区附加到 OpenYOLO 草稿**，或执行 **将编辑器选区附加到对话草稿** 命令。直接点击侧栏不会读取选区。
+
+标签保留原样选中的文字，包括未保存的改动和未选满的行。继续编辑或切换笔记不会改变这段文字。「附加当前笔记」仍单独控制整篇笔记的标签；移除其中一个不会影响另一个。移除选区后，需开启新草稿才能重新捕获。输入提示词后，按需主动发送。
+
 如需手动安装，从 [最新发布](https://github.com/Kamijoucen/obsidian-openyolo/releases/latest) 下载 `main.js`、`manifest.json` 和 `styles.css`，放入笔记库的 `.obsidian/plugins/openyolo/` 目录，再到 **设置 → 第三方插件** 启用 OpenYOLO。
 
 安装 [opencode](https://opencode.ai)，运行 `opencode auth login` 配置模型供应商，即可开始使用。
 
 如果提示找不到 opencode，可以在插件设置中填写它的可执行文件路径。
+
+### 在草稿中引用技能
+
+连接 Windows 原生 OpenCode V2 后，在草稿开头或空白字符后输入 `/`，再输入技能 ID 的一部分。用 **↑/↓** 选择，按 **Enter** 或 **Tab** 在光标处插入高亮的 `[skill:ID]` 引用。按 **Esc** 关闭列表；在引用处按 **Backspace** 或使用撤销可移除引用。选择不会自动发送。草稿开头的「命令」和「技能」分组展示，即使两者同名。
+
+列表按 [OpenCode 优先级](https://opencode.ai/docs/skills#precedence) 限量读取用户技能的元数据：`.claude/skills`、`.agents/skills`，再到 OpenCode 用户配置下的 `skill` 和 `skills`。支持普通文件、直接指向本地清单文件的链接，以及指向包含普通 `SKILL.md` 文件的本地技能目录的 junction 或符号链接。不扫描链接形式的根目录或分组、网络共享、项目或笔记库目录，也不扫描额外配置的技能源。列表支持最长 128 个字母、组合标记、数字、点、下划线或连字符组成的 ID，以及未添加额外 ACP 参数的标准 Windows 原生 `opencode` / `opencode2` 启动方式。
+
+发送时，OpenYOLO 通过普通文本提示词请求 OpenCode 按准确的 ID 加载技能，不发送技能正文，也不绕过 OpenCode 的权限。草稿开头的命令遵循 OpenCode 原有规则；`/compact` 等命令可能忽略参数。
 
 ## 访问权限
 

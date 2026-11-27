@@ -3,6 +3,7 @@ import { act } from 'react'
 import { type Root, createRoot } from 'react-dom/client'
 
 import ChatInput from './ChatInput'
+import { EditorSelectionInbox } from './editorSelection'
 
 const vaultFiles = [
   'Ideas/Shared.md',
@@ -51,6 +52,11 @@ describe('chat composer', () => {
   let root: Root
   let textarea: HTMLTextAreaElement
   let readers: FileReader[]
+  let selectionInbox: EditorSelectionInbox
+  const loadUserSkills = jest.fn(async () => [
+    { id: 'compact', name: 'Synthetic compact skill' },
+    { id: 'Review', name: 'Synthetic review skill' },
+  ])
   const submit = jest.fn<Promise<'accepted' | 'failed'>, unknown[]>(
     async () => 'accepted',
   )
@@ -72,6 +78,7 @@ describe('chat composer', () => {
       revokeObjectURL: { configurable: true, value: jest.fn() },
     })
     readers = []
+    selectionInbox = new EditorSelectionInbox()
     jest
       .spyOn(FileReader.prototype, 'readAsDataURL')
       .mockImplementation(function (this: FileReader) {
@@ -90,12 +97,14 @@ describe('chat composer', () => {
           running={false}
           disabled={false}
           commands={[{ name: 'compact', description: 'Compact the session' }]}
+          loadUserSkills={loadUserSkills}
           mode={null}
           configOptions={[]}
           onModeChange={jest.fn()}
           onConfigOptionChange={jest.fn()}
           onSubmit={submit}
           onCancel={jest.fn()}
+          selectionInbox={selectionInbox}
         />,
       )
     })
@@ -155,6 +164,146 @@ describe('chat composer', () => {
   function pressEnter() {
     pressKey('Enter')
   }
+
+  const snapshot = {
+    path: 'Editor/Unsaved.md',
+    text: '  unsaved\n末尾  ',
+    lines: [2, 3] as const,
+  }
+  const selectionChip = () =>
+    host.querySelector('.yolo-acp-note-chip.is-selection')
+  const currentChip = () => host.querySelector('.yolo-acp-note-chip.is-current')
+
+  it('captures once from an empty draft, preserves the exact snapshot, and never submits on open', async () => {
+    await act(async () => changeDraft(''))
+    await act(async () => selectionInbox.offer({ snapshot, explicit: false }))
+    expect(textarea.value).toBe('')
+    expect(textarea.selectionStart).toBe(0)
+    expect(selectionChip()?.textContent).toContain(
+      'Selected text · Unsaved.md · L2–3',
+    )
+    expect(sendButton().disabled).toBe(true)
+    await act(async () => pressEnter())
+    expect(submit).not.toHaveBeenCalled()
+
+    await act(async () => {
+      textarea.blur()
+      activeFile = vaultFiles[1]
+      selectionInbox.offer({
+        snapshot: { path: activeFile.path, text: 'later' },
+        explicit: true,
+      })
+      changeDraft('Explain')
+    })
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenCalledWith('Explain', [], [], snapshot)
+    expect(textarea.value).toBe('')
+    expect(selectionChip()).toBeNull()
+    const next = { path: 'Editor/Another.md', text: 'fresh selection' }
+    await act(async () =>
+      selectionInbox.offer({ snapshot: next, explicit: false }),
+    )
+    expect(selectionChip()?.textContent).toBe('Selected text · Another.md')
+    await act(async () => changeDraft('Next'))
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenLastCalledWith('Next', [], [], next)
+  })
+
+  it('keeps the selection when a submission fails and is retried', async () => {
+    submit.mockResolvedValueOnce('failed')
+    await act(async () => changeDraft('Keep my draft'))
+    await act(async () => selectionInbox.offer({ snapshot, explicit: true }))
+    await act(async () => pressEnter())
+    expect(textarea.value).toBe('Keep my draft')
+    expect(selectionChip()).not.toBeNull()
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenCalledTimes(2)
+    expect(submit.mock.calls[1]).toEqual(submit.mock.calls[0])
+    expect(textarea.value).toBe('')
+  })
+
+  it('preserves draft and caret, and removing selection leaves the whole note and prevents recapture', async () => {
+    activeFile = vaultFiles[0]
+    settings.attachCurrentNote = true
+    const literal = 'literal {selection}'
+    await act(async () => changeDraft(literal, 3))
+    textarea.setSelectionRange(3, 6)
+    await act(async () => selectionInbox.offer({ snapshot, explicit: false }))
+    expect(selectionChip()).toBeNull()
+    await act(async () => selectionInbox.offer({ snapshot, explicit: true }))
+    expect(currentChip()?.nextElementSibling).toBe(selectionChip())
+    expect(textarea.value).toBe(literal)
+    expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([3, 6])
+    await act(async () => selectionChip()?.querySelector('button')?.click())
+    await act(async () => selectionInbox.offer({ snapshot, explicit: true }))
+    expect(selectionChip()).toBeNull()
+    expect(currentChip()).not.toBeNull()
+    expect(textarea.value).toBe(literal)
+    expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([3, 6])
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenCalledWith(
+      literal,
+      [],
+      [{ path: 'Ideas/Shared.md', name: 'Shared' }],
+    )
+  })
+
+  it('keeps selection when the whole note is removed or automatic attachment is disabled', async () => {
+    activeFile = vaultFiles[0]
+    settings.attachCurrentNote = true
+    await act(async () => changeDraft('Use {selection} literally'))
+    await act(async () => selectionInbox.offer({ snapshot, explicit: true }))
+    await act(async () => currentChip()?.querySelector('button')?.click())
+    expect(currentChip()).toBeNull()
+    expect(selectionChip()).not.toBeNull()
+    settings.attachCurrentNote = false
+    await act(async () => changeDraft('Use {selection} literally!'))
+    expect(selectionChip()).not.toBeNull()
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenCalledWith(
+      'Use {selection} literally!',
+      [],
+      [],
+      snapshot,
+    )
+  })
+
+  it('keeps separate current note and @ attachments, and blocks IME Enter before slash completion', async () => {
+    activeFile = vaultFiles[0]
+    settings.attachCurrentNote = true
+    await act(async () => changeDraft(''))
+    await act(async () => selectionInbox.offer({ snapshot, explicit: false }))
+    await act(async () => {
+      textarea.dispatchEvent(
+        new CompositionEvent('compositionstart', { bubbles: true }),
+      )
+      changeDraft('/compa')
+      pressEnter()
+    })
+    expect(textarea.value).toBe('/compa')
+    expect(submit).not.toHaveBeenCalled()
+    await act(async () => {
+      textarea.dispatchEvent(
+        new CompositionEvent('compositionend', { bubbles: true }),
+      )
+    })
+    await act(async () => pressEnter())
+    expect(textarea.value).toBe('/compact ')
+    await act(async () => changeDraft('/compact @data'))
+    await act(async () => pressEnter())
+    expect(textarea.value).toBe('/compact ')
+    expect(submit).not.toHaveBeenCalled()
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenCalledWith(
+      '/compact',
+      [],
+      [
+        { path: 'Ideas/Shared.md', name: 'Shared' },
+        { path: 'Work/data.csv', name: 'data.csv' },
+      ],
+      snapshot,
+    )
+  })
 
   it('waits for every queued image before allowing either submission path', async () => {
     await act(async () => pasteImages('first.png', 'second.png'))
@@ -294,7 +443,7 @@ describe('chat composer', () => {
 
   it('still uses slash selection as draft text, not an attachment', async () => {
     await act(async () => changeDraft('/com'))
-    expect(host.querySelector('[role="menuitem"]')?.textContent).toContain(
+    expect(host.querySelector('[role="option"]')?.textContent).toContain(
       '/compact',
     )
     await act(async () => pressEnter())
@@ -302,5 +451,93 @@ describe('chat composer', () => {
     expect(host.querySelector('.yolo-acp-note-chip')).toBeNull()
     await act(async () => pressEnter())
     expect(submit).toHaveBeenCalledWith('/compact', [], [])
+  })
+
+  it('groups same-name entries at the head and inserts a skill without running a command', async () => {
+    await act(async () => changeDraft('/comp'))
+    expect(
+      [...host.querySelectorAll('[role="group"]')].map((group) =>
+        group.getAttribute('aria-label'),
+      ),
+    ).toEqual(['chat.slashCommands', 'chat.slashSkills'])
+    await act(async () => pressKey('ArrowDown'))
+    expect(options()[1].getAttribute('aria-selected')).toBe('true')
+    await act(async () => pressKey('Tab'))
+    expect(textarea.value).toBe('[skill:compact] ')
+    expect(textarea.selectionStart).toBe(textarea.value.length)
+    expect(host.querySelector('.yolo-acp-skill-mirror mark')?.textContent).toBe(
+      '[skill:compact]',
+    )
+    expect(submit).not.toHaveBeenCalled()
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenCalledWith('[skill:compact]', [], [], undefined, [
+      'compact',
+    ])
+  })
+
+  it('preserves multiline prefix/suffix, @ attachments and selection; deletion removes the exact reference', async () => {
+    await act(async () => selectionInbox.offer({ snapshot, explicit: true }))
+    const original = 'first\nuse /review afterward'
+    await act(async () => changeDraft(original, original.indexOf('view')))
+    expect(host.querySelector('[aria-label="chat.slashCommands"]')).toBeNull()
+    await act(async () => pressEnter())
+    const tokenEnd = 'first\nuse [skill:Review]'.length
+    expect(textarea.value).toBe('first\nuse [skill:Review] afterward')
+    expect(textarea.selectionStart).toBe(tokenEnd)
+    await act(async () => changeDraft(`${textarea.value} @data`))
+    await act(async () => pressEnter())
+    expect(submit).not.toHaveBeenCalled()
+    submit.mockResolvedValueOnce('failed')
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenCalledWith(
+      'first\nuse [skill:Review] afterward',
+      [],
+      [{ path: 'Work/data.csv', name: 'data.csv' }],
+      snapshot,
+      ['Review'],
+    )
+    textarea.setSelectionRange(tokenEnd, tokenEnd)
+    await act(async () => pressKey('Backspace'))
+    expect(textarea.value).toBe('first\nuse  afterward ')
+    expect(host.querySelector('mark')).toBeNull()
+    expect(textarea.selectionStart).toBe('first\nuse '.length)
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenLastCalledWith(
+      'first\nuse  afterward',
+      [],
+      [{ path: 'Work/data.csv', name: 'data.csv' }],
+      snapshot,
+    )
+  })
+
+  it('cancels without mutation, reopens at the moved caret, and leaves composition keys alone', async () => {
+    await act(async () => changeDraft('first\nuse /review later'))
+    expect(options()).toHaveLength(0)
+    await act(async () => {
+      const caret = textarea.value.indexOf(' later')
+      textarea.setSelectionRange(caret, caret)
+      textarea.click()
+    })
+    expect(options()).toHaveLength(1)
+    await act(async () => pressKey('Escape'))
+    expect(options()).toHaveLength(0)
+    expect(textarea.value).toBe('first\nuse /review later')
+    await act(async () => {
+      changeDraft('first\nuse /re')
+      textarea.dispatchEvent(
+        new CompositionEvent('compositionstart', { bubbles: true }),
+      )
+      pressEnter()
+    })
+    expect(options()).toHaveLength(0)
+    expect(submit).not.toHaveBeenCalled()
+    await act(async () =>
+      textarea.dispatchEvent(
+        new CompositionEvent('compositionend', { bubbles: true }),
+      ),
+    )
+    expect(options()).toHaveLength(1)
+    await act(async () => options()[0].click())
+    expect(textarea.value).toBe('first\nuse [skill:Review] ')
   })
 })
