@@ -1,6 +1,17 @@
-import { Notice, Platform, Plugin, WorkspaceLeaf, addIcon } from 'obsidian'
+import {
+  MarkdownView,
+  Notice,
+  Platform,
+  Plugin,
+  WorkspaceLeaf,
+  addIcon,
+} from 'obsidian'
 
 import { ChatView } from './ChatView'
+import {
+  type EditorSelectionSnapshot,
+  captureEditorSelection,
+} from './components/chat/editorSelection'
 import { addMarkdownCopyButtons } from './components/chat/markdownCopy'
 import { syncAgentsMd } from './core/acp/agentsMd'
 import type { AcpSessionService } from './core/acp/service'
@@ -32,7 +43,7 @@ export default class YoloPlugin extends Plugin {
   private connectionRestartTimer: number | null = null
   private settingTab: YoloSettingTab | null = null
   private unsubscribeActivityChange: (() => void) | null = null
-  private activationPromise: Promise<void> | null = null
+  private activationPromise: Promise<ChatView | null> | null = null
   private unloading = false
   private readonly settingsWriter = new SerialWriter<PluginData>((data) =>
     this.saveData(data),
@@ -76,17 +87,56 @@ export default class YoloPlugin extends Plugin {
       (leaf: WorkspaceLeaf) => new ChatView(leaf, this),
     )
 
-    this.addRibbonIcon(YOLO_ICON_ID, 'OpenYOLO', () => {
-      void this.activateView()
+    const ribbon = this.addRibbonIcon(YOLO_ICON_ID, 'OpenYOLO', () => {
+      this.openChat()
+    })
+    // Keep editor focus until the ribbon click can read the live selection.
+    this.registerDomEvent(ribbon, 'mousedown', (event) => {
+      if (
+        event.button === 0 &&
+        this.app.workspace.activeEditor?.editor?.hasFocus()
+      ) {
+        event.preventDefault()
+      }
     })
 
     this.addCommand({
       id: 'open-chat',
       name: t('commands.openChat'),
-      callback: () => {
-        void this.activateView()
+      callback: () => this.openChat(),
+    })
+    this.addCommand({
+      id: 'attach-editor-selection',
+      name: t('commands.attachEditorSelection'),
+      editorCheckCallback: (checking, editor, info) => {
+        if (
+          this.app.workspace.getActiveViewOfType(MarkdownView)?.editor !==
+          editor
+        ) {
+          return false
+        }
+        if (info.file?.extension !== 'md' || !editor.somethingSelected())
+          return false
+        if (!checking)
+          this.openWithSelection(
+            captureEditorSelection(editor, info.file),
+            true,
+          )
+        return true
       },
     })
+    this.registerEvent(
+      this.app.workspace.on('editor-menu', (menu, editor, info) => {
+        const snapshot = captureEditorSelection(editor, info.file)
+        if (!snapshot) return
+        menu.addItem((item) =>
+          item
+            .setTitle(t('commands.attachEditorSelectionMenu'))
+            .setIcon(YOLO_ICON_ID)
+            .onClick(() => this.openWithSelection(snapshot, true)),
+        )
+      }),
+    )
 
     this.settingTab = new YoloSettingTab(this.app, this)
     this.addSettingTab(this.settingTab)
@@ -139,32 +189,54 @@ export default class YoloPlugin extends Plugin {
     const activation = this.activateViewInternal()
     this.activationPromise = activation
     try {
-      await activation
+      return await activation
     } finally {
       if (this.activationPromise === activation) this.activationPromise = null
     }
   }
 
+  private openChat() {
+    const source = this.app.workspace.activeEditor
+    const snapshot = source?.editor?.hasFocus()
+      ? captureEditorSelection(source.editor, source.file)
+      : null
+    this.openWithSelection(snapshot, false)
+  }
+
+  private openWithSelection(
+    snapshot: EditorSelectionSnapshot | null,
+    explicit: boolean,
+  ) {
+    const existing = this.app.workspace.getLeavesOfType(CHAT_VIEW_TYPE)[0]
+    if (existing?.view instanceof ChatView) {
+      // Target the current draft before yielding to a sidebar reveal.
+      if (snapshot) existing.view.selectionInbox.offer({ snapshot, explicit })
+      void this.app.workspace.revealLeaf(existing)
+      return
+    }
+    void this.activateView().then((view) => {
+      if (snapshot && !this.unloading) {
+        view?.selectionInbox.offer({ snapshot, explicit })
+      }
+    })
+  }
+
   private async activateViewInternal() {
     const { workspace } = this.app
     const open = async () => {
-      if (this.unloading || !this.sessionService) return
+      if (this.unloading || !this.sessionService) return null
       let leaf = workspace.getLeavesOfType(CHAT_VIEW_TYPE)[0]
       if (!leaf) {
         leaf = workspace.getRightLeaf(false) ?? workspace.getLeaf(true)
         await leaf.setViewState({ type: CHAT_VIEW_TYPE, active: true })
       }
       void workspace.revealLeaf(leaf)
+      return leaf.view instanceof ChatView ? leaf.view : null
     }
-    if (workspace.layoutReady) {
-      await open()
-    } else {
-      await new Promise<void>((resolve) => {
-        workspace.onLayoutReady(() => {
-          void open().finally(resolve)
-        })
-      })
+    if (!workspace.layoutReady) {
+      await new Promise<void>((resolve) => workspace.onLayoutReady(resolve))
     }
+    return open()
   }
 
   openSettings() {

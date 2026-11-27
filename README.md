@@ -30,6 +30,12 @@ Obsidian / OpenYOLO ←→ ACP ←→ opencode ←→ AI model
 
 ## Get started
 
+### Ask about selected text
+
+Select text in a Markdown editor and click the OpenYOLO ribbon icon or run an **Open chat** hotkey while the editor still has focus. An untouched draft gets a **Selected text** chip without changing what you typed. If chat is already visible, your draft already contains text, or the command palette has taken focus, use **Attach selection to OpenYOLO draft** from the editor context menu or the **Attach editor selection to chat draft** command. Simply clicking into the sidebar does not capture a selection.
+
+The chip holds a copy of exactly what you selected, including unsaved edits and partial lines. It stays the same when you edit or switch notes. The separate **Attach current note** setting still controls the whole-note chip; removing either chip does not affect the other. To capture again after removing the excerpt, start a new draft. Type a prompt and send it when ready.
+
 For manual installation, download `main.js`, `manifest.json`, and `styles.css` from the [latest release](https://github.com/Kamijoucen/obsidian-openyolo/releases/latest). Place them in `.obsidian/plugins/openyolo/` in your vault, then enable OpenYOLO under **Settings → Community plugins**.
 
 Install [opencode](https://opencode.ai) and run `opencode auth login` to configure a model provider. You're ready to start chatting.

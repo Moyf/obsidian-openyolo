@@ -16,6 +16,11 @@ import type { ChatSessionState } from '../../types/chat'
 
 import ChatInput, { AttachedNote, InputImage } from './ChatInput'
 import type { SubmitResult } from './composer'
+import {
+  type EditorSelectionInbox,
+  type EditorSelectionSnapshot,
+  selectionPrompt,
+} from './editorSelection'
 import { FrameBatcher } from './frameBatcher'
 import TodoPanel from './PlanView'
 import SubagentBrowser from './SubagentBrowser'
@@ -37,11 +42,13 @@ function buildPromptBlocks(
   images: InputImage[],
   notes: AttachedNote[],
   basePath: string,
+  selection?: EditorSelectionSnapshot,
 ): ContentBlock[] {
   const blocks: ContentBlock[] = []
   if (text) {
     blocks.push({ type: 'text', text })
   }
+  if (selection) blocks.push({ type: 'text', text: selectionPrompt(selection) })
   for (const image of images) {
     blocks.push({
       type: 'image',
@@ -93,9 +100,15 @@ type SessionPanelProps = {
   tabId: string
   viewedChild: string | null
   onViewChild: (sessionId: string | null) => void
+  selectionInbox: EditorSelectionInbox
 }
 
-function SessionPanel({ tabId, viewedChild, onViewChild }: SessionPanelProps) {
+function SessionPanel({
+  tabId,
+  viewedChild,
+  onViewChild,
+  selectionInbox,
+}: SessionPanelProps) {
   const service = useSessionService()
   const inputHistory = useInputHistory()
   const app = useApp()
@@ -125,8 +138,15 @@ function SessionPanel({ tabId, viewedChild, onViewChild }: SessionPanelProps) {
       text: string,
       images: InputImage[],
       notes: AttachedNote[],
+      editorSelection?: EditorSelectionSnapshot,
     ): Promise<SubmitResult> => {
-      const blocks = buildPromptBlocks(text, images, notes, vaultBasePath(app))
+      const blocks = buildPromptBlocks(
+        text,
+        images,
+        notes,
+        vaultBasePath(app),
+        editorSelection,
+      )
       const result = await service.submit(tabId, text, blocks)
       if (result === 'accepted') {
         void inputHistory.append(text).catch((error) => {
@@ -227,6 +247,7 @@ function SessionPanel({ tabId, viewedChild, onViewChild }: SessionPanelProps) {
             onCancel={handleCancel}
             savingToNote={savingToNote}
             onSaveToNote={handleSaveToNote}
+            selectionInbox={child ? undefined : selectionInbox}
           />
         </div>
       </div>

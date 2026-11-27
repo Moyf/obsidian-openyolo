@@ -2,8 +2,16 @@ import type {
   AvailableCommand,
   SessionConfigOption,
 } from '@agentclientprotocol/sdk/unstable'
-import { ArrowUp, FileText, Paperclip, Save, Square, X } from 'lucide-react'
-import { TFile } from 'obsidian'
+import {
+  ArrowUp,
+  FileText,
+  Paperclip,
+  Save,
+  Square,
+  TextSelect,
+  X,
+} from 'lucide-react'
+import type { TFile } from 'obsidian'
 import {
   KeyboardEvent,
   useEffect,
@@ -25,6 +33,11 @@ import {
   isAutoAttachedCurrentNote,
   settleComposerDraft,
 } from './composer'
+import {
+  type EditorSelectionInbox,
+  type EditorSelectionSnapshot,
+  selectionLineRange,
+} from './editorSelection'
 import {
   IMAGE_ATTACHMENT_LIMITS,
   type ImageAttachmentLimitReason,
@@ -64,10 +77,12 @@ type ChatInputProps = {
     text: string,
     images: InputImage[],
     notes: AttachedNote[],
+    selection?: EditorSelectionSnapshot,
   ) => Promise<SubmitResult>
   onCancel: () => void
   savingToNote?: boolean
   onSaveToNote?: () => void
+  selectionInbox?: EditorSelectionInbox
 }
 
 function createAbortError(): Error {
@@ -149,6 +164,15 @@ function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError'
 }
 
+function isImeKey(event: {
+  isComposing: boolean
+  key: string
+  keyCode: number
+}): boolean {
+  // Some IMEs report the candidate-confirming key as 229, even after isComposing clears.
+  return event.isComposing || event.key === 'Process' || event.keyCode === 229
+}
+
 const TEXT_FILE_EXT =
   /\.(md|markdown|txt|text|json|jsonc|csv|tsv|log|ya?ml|xml|toml|ini)$/i
 
@@ -189,6 +213,7 @@ function ChatInput({
   onCancel,
   savingToNote = false,
   onSaveToNote,
+  selectionInbox,
 }: ChatInputProps) {
   const { t } = useLanguage()
   const { settings } = useSettings()
@@ -204,7 +229,11 @@ function ChatInput({
   const [readingImages, setReadingImages] = useState(false)
   const [attachmentError, setAttachmentError] = useState<string | null>(null)
   const [commandIndex, setCommandIndex] = useState(0)
+  const composingRef = useRef(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const [editorSelection, setEditorSelection] =
+    useState<EditorSelectionSnapshot | null>(null)
+  const capturedSelection = useRef(false)
   const historyNavigation = useRef(new InputHistoryNavigation())
   const historyCaretRef = useRef<number | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -220,6 +249,23 @@ function ChatInput({
     historyCaretRef.current = null
     setText(value)
   }
+
+  useLayoutEffect(() => {
+    return selectionInbox?.connect(({ snapshot, explicit }) => {
+      const textarea = textareaRef.current
+      if (
+        !textarea ||
+        disabled ||
+        submittingRef.current ||
+        composingRef.current ||
+        capturedSelection.current ||
+        (!explicit && hasComposerText(textarea.value))
+      )
+        return
+      capturedSelection.current = true
+      setEditorSelection(snapshot)
+    })
+  }, [disabled, selectionInbox])
 
   useLayoutEffect(() => {
     const caret = historyCaretRef.current
@@ -415,6 +461,7 @@ function ChatInput({
     if (
       running ||
       disabled ||
+      composingRef.current ||
       submittingRef.current ||
       pendingImageReadsRef.current.size > 0 ||
       !hasComposerText(trimmed)
@@ -432,10 +479,14 @@ function ChatInput({
       excludedCurrentPath,
     }
     try {
-      const result = await onSubmit(trimmed, draft.images, attachedNotes)
+      const result = editorSelection
+        ? await onSubmit(trimmed, draft.images, attachedNotes, editorSelection)
+        : await onSubmit(trimmed, draft.images, attachedNotes)
       if (!mountedRef.current) return
       const settled = settleComposerDraft(draft, result)
       if (settled !== draft) {
+        capturedSelection.current = false
+        setEditorSelection(null)
         historyNavigation.current.reset()
         for (const image of draft.images) {
           releaseImageUsage(image)
@@ -458,7 +509,7 @@ function ChatInput({
   }
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing) return
+    if (composingRef.current || isImeKey(event.nativeEvent)) return
     if (matchedCommands.length > 0) {
       if (event.key === 'ArrowDown') {
         event.preventDefault()
@@ -557,6 +608,17 @@ function ChatInput({
   }
 
   const modelOption = findConfigOption(configOptions, 'model')
+  const selectionName = editorSelection?.path.split('/').pop()
+  const selectionLines = selectionLineRange(editorSelection?.lines)
+  const selectionSummary = [
+    t('chat.selectedText', 'Selected text'),
+    selectionName,
+    selectionLines
+      ? `${t('chat.selectionLinePrefix', 'L')}${selectionLines}`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
   const effortOption =
     findConfigOption(configOptions, 'thought_level') ??
     configOptions.find((option) => option.id === 'effort') ??
@@ -599,6 +661,7 @@ function ChatInput({
       <div className="yolo-chat-user-input-container">
         <div className="yolo-chat-user-input-wrapper">
           {currentNote ||
+          editorSelection ||
           notes.length > 0 ||
           externalFiles.length > 0 ||
           images.length > 0 ? (
@@ -620,6 +683,29 @@ function ChatInput({
                   <FileText size={12} className="yolo-acp-note-chip__icon" />
                   <span className="yolo-acp-note-chip__name">
                     {currentNote.basename}
+                  </span>
+                </span>
+              ) : null}
+              {editorSelection ? (
+                <span
+                  className="yolo-acp-note-chip is-selection"
+                  title={`${selectionSummary}\n${editorSelection.path}`}
+                >
+                  <button
+                    type="button"
+                    className="yolo-acp-note-chip__remove"
+                    disabled={disabled || submitting}
+                    aria-label={t(
+                      'chat.removeSelectedText',
+                      'Remove selected text',
+                    )}
+                    onClick={() => setEditorSelection(null)}
+                  >
+                    <X size={12} />
+                  </button>
+                  <TextSelect size={12} className="yolo-acp-note-chip__icon" />
+                  <span className="yolo-acp-note-chip__name">
+                    {selectionSummary}
                   </span>
                 </span>
               ) : null}
@@ -712,6 +798,12 @@ function ChatInput({
               rows={1}
               disabled={disabled || submitting}
               onChange={(event) => editText(event.target.value)}
+              onCompositionStart={() => {
+                composingRef.current = true
+              }}
+              onCompositionEnd={() => {
+                composingRef.current = false
+              }}
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
             />

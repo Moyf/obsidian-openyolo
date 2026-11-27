@@ -30,6 +30,12 @@ Obsidian / OpenYOLO ←→ ACP ←→ opencode ←→ AI 模型
 
 ## 开始使用
 
+### 询问编辑器选区
+
+在 Markdown 编辑器里选中文字，然后点击 OpenYOLO 功能区图标，或在编辑器仍有焦点时按下 **打开对话** 的快捷键。空草稿会显示「选中文字」标签，不会修改输入框内容。如果侧栏已经打开、草稿已有文字，或命令面板已接管焦点，可使用编辑器右键菜单里的 **将选区附加到 OpenYOLO 草稿**，或执行 **将编辑器选区附加到对话草稿** 命令。直接点击侧栏不会读取选区。
+
+标签保留原样选中的文字，包括未保存的改动和未选满的行。继续编辑或切换笔记不会改变这段文字。「附加当前笔记」仍单独控制整篇笔记的标签；移除其中一个不会影响另一个。移除选区后，需开启新草稿才能重新捕获。输入提示词后，按需主动发送。
+
 如需手动安装，从 [最新发布](https://github.com/Kamijoucen/obsidian-openyolo/releases/latest) 下载 `main.js`、`manifest.json` 和 `styles.css`，放入笔记库的 `.obsidian/plugins/openyolo/` 目录，再到 **设置 → 第三方插件** 启用 OpenYOLO。
 
 安装 [opencode](https://opencode.ai)，运行 `opencode auth login` 配置模型供应商，即可开始使用。
