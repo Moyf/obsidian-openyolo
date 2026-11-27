@@ -4,6 +4,29 @@ import { type Root, createRoot } from 'react-dom/client'
 
 import ChatInput from './ChatInput'
 
+const vaultFiles = [
+  'Ideas/Shared.md',
+  'Work/Shared.md',
+  'Work/data.csv',
+  'Work/spec.pdf',
+].map((path) => {
+  const [parent, name] = path.split('/')
+  const [basename, extension] = name.split('.')
+  return { path, name, basename, extension, parent: { path: parent } }
+})
+let activeFile: (typeof vaultFiles)[number] | null = null
+const settings = { attachCurrentNote: false }
+const app = {
+  vault: {
+    getFiles: jest.fn(() => vaultFiles),
+    getFileByPath: (path: string) =>
+      vaultFiles.find((file) => file.path === path) ?? null,
+  },
+}
+
+jest.mock('../../contexts/app-context', () => ({
+  useApp: () => app,
+}))
 jest.mock('../../contexts/input-history-context', () => ({
   useInputHistory: () => ({ getEntries: () => [] }),
 }))
@@ -13,7 +36,7 @@ jest.mock('../../contexts/language-context', () => ({
   }),
 }))
 jest.mock('../../contexts/settings-context', () => ({
-  useSettings: () => ({ settings: { attachCurrentNote: false } }),
+  useSettings: () => ({ settings }),
 }))
 jest.mock('./NotePicker', () => ({ NotePicker: () => null }))
 jest.mock('./selects', () => ({
@@ -21,18 +44,20 @@ jest.mock('./selects', () => ({
   ModeSelect: () => null,
   findConfigOption: () => null,
 }))
-jest.mock('./useActiveFile', () => ({ useActiveFile: () => null }))
+jest.mock('./useActiveFile', () => ({ useActiveFile: () => activeFile }))
 
-describe('sending with pending image attachments', () => {
+describe('chat composer', () => {
   let host: HTMLDivElement
   let root: Root
   let textarea: HTMLTextAreaElement
   let readers: FileReader[]
-  const submit = jest.fn(async () => 'accepted' as const)
+  const submit = jest.fn<Promise<'accepted' | 'failed'>, unknown[]>(
+    async () => 'accepted',
+  )
 
   beforeEach(async () => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
-    Object.defineProperty(HTMLTextAreaElement.prototype, 'setCssProps', {
+    Object.defineProperty(HTMLElement.prototype, 'setCssProps', {
       configurable: true,
       value: jest.fn(),
     })
@@ -53,6 +78,9 @@ describe('sending with pending image attachments', () => {
         readers.push(this)
       })
     submit.mockClear()
+    app.vault.getFiles.mockClear()
+    settings.attachCurrentNote = false
+    activeFile = null
     host = document.createElement('div')
     document.body.appendChild(host)
     root = createRoot(host)
@@ -61,7 +89,7 @@ describe('sending with pending image attachments', () => {
         <ChatInput
           running={false}
           disabled={false}
-          commands={[]}
+          commands={[{ name: 'compact', description: 'Compact the session' }]}
           mode={null}
           configOptions={[]}
           onModeChange={jest.fn()}
@@ -72,13 +100,7 @@ describe('sending with pending image attachments', () => {
       )
     })
     textarea = host.querySelector('textarea')!
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(
-        HTMLTextAreaElement.prototype,
-        'value',
-      )!.set!.call(textarea, 'Test image attachment')
-      textarea.dispatchEvent(new Event('input', { bubbles: true }))
-    })
+    await act(async () => changeDraft('Test image attachment'))
   })
 
   afterEach(async () => {
@@ -89,6 +111,29 @@ describe('sending with pending image attachments', () => {
 
   const sendButton = () =>
     host.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!
+
+  const options = () =>
+    Array.from(host.querySelectorAll<HTMLButtonElement>('[role="option"]'))
+
+  function changeDraft(value: string, caret = value.length) {
+    Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      'value',
+    )!.set!.call(textarea, value)
+    textarea.setSelectionRange(caret, caret)
+    textarea.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+
+  function pressKey(key: string, init?: KeyboardEventInit) {
+    textarea.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key,
+        bubbles: true,
+        cancelable: true,
+        ...init,
+      }),
+    )
+  }
 
   function pasteImages(...names: string[]) {
     const event = new Event('paste', { bubbles: true, cancelable: true })
@@ -108,9 +153,7 @@ describe('sending with pending image attachments', () => {
   }
 
   function pressEnter() {
-    textarea.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
-    )
+    pressKey('Enter')
   }
 
   it('waits for every queued image before allowing either submission path', async () => {
@@ -153,5 +196,111 @@ describe('sending with pending image attachments', () => {
       'Could not read the selected image.',
     )
     expect(submit).not.toHaveBeenCalled()
+  })
+
+  it('distinguishes duplicate names by parent path and dedupes selections by full path', async () => {
+    expect(app.vault.getFiles).not.toHaveBeenCalled()
+    const text = 'Compare @shared with the plan'
+    await act(async () => changeDraft(text, text.indexOf(' with')))
+    expect(options().map((option) => option.title)).toEqual([
+      'Ideas/Shared.md',
+      'Work/Shared.md',
+    ])
+    expect(options().map((option) => option.textContent)).toEqual([
+      'Shared.mdIdeas',
+      'Shared.mdWork',
+    ])
+    await act(async () => pressKey('ArrowDown'))
+    expect(options()[1].getAttribute('aria-selected')).toBe('true')
+    await act(async () => pressKey('ArrowUp'))
+    expect(options()[0].getAttribute('aria-selected')).toBe('true')
+    await act(async () => pressKey('ArrowDown'))
+    await act(async () => pressEnter())
+    expect(textarea.value).toBe('Compare  with the plan')
+    expect(textarea.selectionStart).toBe('Compare '.length)
+    expect(submit).not.toHaveBeenCalled()
+
+    await act(async () => changeDraft('Compare @work/shared'))
+    await act(async () => pressEnter())
+    await act(async () => changeDraft('Compare @ideas/shared'))
+    await act(async () => options()[0].click())
+    const chips = () => Array.from(host.querySelectorAll('.yolo-acp-note-chip'))
+    expect(chips().map((chip) => chip.getAttribute('title'))).toEqual([
+      'Work/Shared.md',
+      'Ideas/Shared.md',
+    ])
+    await act(async () => chips()[0].querySelector('button')!.click())
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenCalledWith(
+      'Compare',
+      [],
+      [{ path: 'Ideas/Shared.md', name: 'Shared' }],
+    )
+  })
+
+  it('does not duplicate an automatically attached current note', async () => {
+    activeFile = vaultFiles[0]
+    settings.attachCurrentNote = true
+    await act(async () => changeDraft('Review @ideas/shared'))
+    await act(async () => pressEnter())
+    expect(host.querySelectorAll('.yolo-acp-note-chip')).toHaveLength(1)
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenCalledWith(
+      'Review',
+      [],
+      [{ path: 'Ideas/Shared.md', name: 'Shared' }],
+    )
+  })
+
+  it('marks unsupported files and never submits or attaches them through the picker', async () => {
+    await act(async () => changeDraft('Review @work/spec'))
+    expect(options()[0].getAttribute('aria-disabled')).toBe('true')
+    expect(options()[0].textContent).toContain('Only text files')
+    await act(async () => options()[0].click())
+    await act(async () => pressEnter())
+    expect(submit).not.toHaveBeenCalled()
+    expect(host.querySelector('.yolo-acp-note-chip')).toBeNull()
+    expect(textarea.value).toBe('Review @work/spec')
+    await act(async () => pressKey('Escape'))
+    expect(host.querySelector('[role="listbox"]')).toBeNull()
+    expect(textarea.value).toBe('Review @work/spec')
+  })
+
+  it('leaves Enter to the IME and does not send or select until composition ends', async () => {
+    await act(async () => changeDraft('Review @work/data'))
+    await act(async () => pressKey('Enter', { isComposing: true }))
+    expect(host.querySelector('.yolo-acp-note-chip')).toBeNull()
+    await act(async () => {
+      textarea.dispatchEvent(
+        new CompositionEvent('compositionstart', { bubbles: true }),
+      )
+      changeDraft('Review @work/dat')
+      pressEnter()
+    })
+    expect(options()).toHaveLength(0)
+    expect(submit).not.toHaveBeenCalled()
+    await act(async () =>
+      textarea.dispatchEvent(
+        new CompositionEvent('compositionend', { bubbles: true }),
+      ),
+    )
+    expect(options()).toHaveLength(1)
+    await act(async () => pressEnter())
+    expect(submit).not.toHaveBeenCalled()
+    expect(host.querySelector('.yolo-acp-note-chip__name')?.textContent).toBe(
+      'data.csv',
+    )
+  })
+
+  it('still uses slash selection as draft text, not an attachment', async () => {
+    await act(async () => changeDraft('/com'))
+    expect(host.querySelector('[role="menuitem"]')?.textContent).toContain(
+      '/compact',
+    )
+    await act(async () => pressEnter())
+    expect(textarea.value).toBe('/compact ')
+    expect(host.querySelector('.yolo-acp-note-chip')).toBeNull()
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenCalledWith('/compact', [], [])
   })
 })

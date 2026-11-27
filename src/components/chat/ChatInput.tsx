@@ -3,16 +3,18 @@ import type {
   SessionConfigOption,
 } from '@agentclientprotocol/sdk/unstable'
 import { ArrowUp, FileText, Paperclip, Save, Square, X } from 'lucide-react'
-import { TFile } from 'obsidian'
+import type { TFile } from 'obsidian'
 import {
   KeyboardEvent,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react'
 
+import { useApp } from '../../contexts/app-context'
 import { useInputHistory } from '../../contexts/input-history-context'
 import { useLanguage } from '../../contexts/language-context'
 import { useSettings } from '../../contexts/settings-context'
@@ -35,6 +37,7 @@ import {
   historyDirectionForKey,
 } from './inputHistoryNavigation'
 import { AttachedNote, NotePicker } from './NotePicker'
+import { filterAndSortNoteFiles } from './notePickerSearch'
 import {
   ConfigOptionSelect,
   EFFORT_ICON,
@@ -42,6 +45,14 @@ import {
   findConfigOption,
 } from './selects'
 import { useActiveFile } from './useActiveFile'
+import {
+  type VaultFileMention,
+  findVaultFileMention,
+  isImeKey,
+  isTextAttachmentName,
+  removeVaultFileMention,
+} from './vaultFileMention'
+import { VaultFilePicker } from './VaultFilePicker'
 
 export type InputImage = {
   mimeType: string
@@ -149,14 +160,11 @@ function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError'
 }
 
-const TEXT_FILE_EXT =
-  /\.(md|markdown|txt|text|json|jsonc|csv|tsv|log|ya?ml|xml|toml|ini)$/i
-
 function isTextLikeFile(file: File): boolean {
   return (
     file.type.startsWith('text/') ||
     file.type === 'application/json' ||
-    TEXT_FILE_EXT.test(file.name)
+    isTextAttachmentName(file.name)
   )
 }
 
@@ -190,6 +198,7 @@ function ChatInput({
   savingToNote = false,
   onSaveToNote,
 }: ChatInputProps) {
+  const app = useApp()
   const { t } = useLanguage()
   const { settings } = useSettings()
   const inputHistory = useInputHistory()
@@ -204,6 +213,10 @@ function ChatInput({
   const [readingImages, setReadingImages] = useState(false)
   const [attachmentError, setAttachmentError] = useState<string | null>(null)
   const [commandIndex, setCommandIndex] = useState(0)
+  const [mention, setMention] = useState<VaultFileMention | null>(null)
+  const [mentionIndex, setMentionIndex] = useState(0)
+  const mentionId = useId()
+  const composingRef = useRef(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const historyNavigation = useRef(new InputHistoryNavigation())
   const historyCaretRef = useRef<number | null>(null)
@@ -218,7 +231,19 @@ function ChatInput({
   const editText = (value: string) => {
     historyNavigation.current.reset()
     historyCaretRef.current = null
+    setMention(null)
     setText(value)
+  }
+
+  const updateMention = (textarea: HTMLTextAreaElement) => {
+    setMention(
+      findVaultFileMention(
+        textarea.value,
+        textarea.selectionStart,
+        textarea.selectionEnd,
+      ),
+    )
+    setMentionIndex(0)
   }
 
   useLayoutEffect(() => {
@@ -246,7 +271,8 @@ function ChatInput({
     settings.attachCurrentNote &&
     activeFile &&
     activeFile.extension === 'md' &&
-    activeFile.path !== excludedCurrentPath
+    activeFile.path !== excludedCurrentPath &&
+    !notes.some((note) => note.path === activeFile.path)
       ? activeFile
       : null
 
@@ -267,7 +293,10 @@ function ChatInput({
         currentNote
           ? { path: currentNote.path, name: currentNote.basename }
           : null,
-        notes.map((note) => ({ path: note.path, name: note.basename })),
+        notes.map((note) => ({
+          path: note.path,
+          name: note.extension === 'md' ? note.basename : note.name,
+        })),
         externalFiles,
       ),
     [currentNote, notes, externalFiles],
@@ -371,7 +400,9 @@ function ChatInput({
         file.path,
       )
     ) {
-      setExcludedCurrentPath((prev) => (prev === file.path ? null : file.path))
+      setExcludedCurrentPath(
+        selectedNotePaths.has(file.path) ? file.path : null,
+      )
       setNotes((prev) => prev.filter((note) => note.path !== file.path))
       return
     }
@@ -380,6 +411,60 @@ function ChatInput({
         ? prev.filter((note) => note.path !== file.path)
         : [...prev, file],
     )
+  }
+
+  const removeNote = (file: TFile) => {
+    if (
+      isAutoAttachedCurrentNote(
+        settings.attachCurrentNote,
+        activePath,
+        file.path,
+      )
+    ) {
+      setExcludedCurrentPath(file.path)
+    }
+    setNotes((prev) => prev.filter((note) => note.path !== file.path))
+  }
+
+  const mentionOpen = mention !== null && !disabled && !submitting
+  const indexedFiles = useMemo(
+    () => (mentionOpen ? app.vault.getFiles() : []),
+    [app, mentionOpen],
+  )
+  const mentionQuery = mention?.query ?? ''
+  const mentionFiles = useMemo(
+    () => filterAndSortNoteFiles(indexedFiles, mentionQuery, 8).files,
+    [indexedFiles, mentionQuery],
+  )
+
+  const pickMentionFile = (candidate: TFile) => {
+    const textarea = textareaRef.current
+    if (!textarea || !mention || !mentionOpen || composingRef.current) return
+    const token = findVaultFileMention(
+      textarea.value,
+      textarea.selectionStart,
+      textarea.selectionEnd,
+    )
+    if (
+      !token ||
+      token.start !== mention.start ||
+      token.end !== mention.end ||
+      token.query !== mention.query
+    ) {
+      setMention(null)
+      return
+    }
+
+    const file = app.vault.getFileByPath(candidate.path)
+    if (!file || !isTextAttachmentName(file.name)) return
+
+    if (currentNote?.path !== file.path) {
+      setNotes((prev) =>
+        prev.some((note) => note.path === file.path) ? prev : [...prev, file],
+      )
+    }
+    editText(removeVaultFileMention(textarea.value, token))
+    historyCaretRef.current = token.start
   }
 
   const commandQuery = useMemo(() => {
@@ -415,6 +500,7 @@ function ChatInput({
     if (
       running ||
       disabled ||
+      composingRef.current ||
       submittingRef.current ||
       pendingImageReadsRef.current.size > 0 ||
       !hasComposerText(trimmed)
@@ -424,6 +510,7 @@ function ChatInput({
 
     submittingRef.current = true
     setSubmitting(true)
+    setMention(null)
     const draft = {
       text,
       images: imagesRef.current,
@@ -458,7 +545,29 @@ function ChatInput({
   }
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing) return
+    if (composingRef.current || isImeKey(event.nativeEvent)) return
+    if (mentionOpen) {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        setMention(null)
+        return
+      }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        const direction = event.key === 'ArrowDown' ? 1 : -1
+        setMentionIndex((index) =>
+          Math.max(0, Math.min(index + direction, mentionFiles.length - 1)),
+        )
+        return
+      }
+      if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault()
+        const file = mentionFiles[mentionIndex]
+        if (file) pickMentionFile(file)
+        return
+      }
+    }
     if (matchedCommands.length > 0) {
       if (event.key === 'ArrowDown') {
         event.preventDefault()
@@ -564,7 +673,14 @@ function ChatInput({
 
   return (
     <div className="yolo-chat-input-wrapper">
-      {matchedCommands.length > 0 ? (
+      {mentionOpen ? (
+        <VaultFilePicker
+          id={mentionId}
+          files={mentionFiles}
+          activeIndex={mentionIndex}
+          onPick={pickMentionFile}
+        />
+      ) : matchedCommands.length > 0 ? (
         <div className="yolo-popover-surface yolo-popover-surface--default yolo-acp-command-popup">
           <div className="yolo-model-select-list" role="menu">
             {matchedCommands.map((command, index) => (
@@ -633,18 +749,14 @@ function ChatInput({
                     type="button"
                     className="yolo-acp-note-chip__remove"
                     disabled={disabled || submitting}
-                    aria-label={`${t('chat.removeAttachment', 'Remove attachment')}: ${note.basename}`}
-                    onClick={() =>
-                      setNotes((prev) =>
-                        prev.filter((item) => item.path !== note.path),
-                      )
-                    }
+                    aria-label={`${t('chat.removeAttachment', 'Remove attachment')}: ${note.extension === 'md' ? note.basename : note.name}`}
+                    onClick={() => removeNote(note)}
                   >
                     <X size={12} />
                   </button>
                   <FileText size={12} className="yolo-acp-note-chip__icon" />
                   <span className="yolo-acp-note-chip__name">
-                    {note.basename}
+                    {note.extension === 'md' ? note.basename : note.name}
                   </span>
                 </span>
               ))}
@@ -706,12 +818,45 @@ function ChatInput({
               className="yolo-acp-textarea"
               placeholder={t('chat.inputPlaceholder', 'Ask anything…')}
               aria-label={t('chat.inputPlaceholder', 'Ask anything…')}
-              aria-haspopup={matchedCommands.length > 0 ? 'menu' : undefined}
-              aria-expanded={matchedCommands.length > 0}
+              aria-haspopup={
+                mentionOpen
+                  ? 'listbox'
+                  : matchedCommands.length > 0
+                    ? 'menu'
+                    : undefined
+              }
+              aria-expanded={mentionOpen || matchedCommands.length > 0}
+              aria-controls={mentionOpen ? mentionId : undefined}
+              aria-activedescendant={
+                mentionOpen && mentionFiles[mentionIndex]
+                  ? `${mentionId}-${mentionIndex}`
+                  : undefined
+              }
               value={text}
               rows={1}
               disabled={disabled || submitting}
-              onChange={(event) => editText(event.target.value)}
+              onChange={(event) => {
+                editText(event.target.value)
+                if (!composingRef.current) updateMention(event.target)
+              }}
+              onSelect={(event) => {
+                if (
+                  mention &&
+                  (event.currentTarget.selectionStart !== mention.end ||
+                    event.currentTarget.selectionEnd !== mention.end)
+                ) {
+                  setMention(null)
+                }
+              }}
+              onBlur={() => setMention(null)}
+              onCompositionStart={() => {
+                composingRef.current = true
+                setMention(null)
+              }}
+              onCompositionEnd={(event) => {
+                composingRef.current = false
+                updateMention(event.currentTarget)
+              }}
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
             />

@@ -35,6 +35,9 @@ export type TranslationKeys = {
     diffPreviewTruncated: string
     searchNotes: string
     noteResultsLimited: string
+    vaultFiles: string
+    noVaultFiles: string
+    vaultFileUnsupported: string
     modePlan: string
     modeBuild: string
     searchModels: string
