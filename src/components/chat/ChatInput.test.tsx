@@ -9,6 +9,7 @@ const vaultFiles = [
   'Work/Shared.md',
   'Work/data.csv',
   'Work/spec.pdf',
+  'Work/photo.png',
 ].map((path) => {
   const [parent, name] = path.split('/')
   const [basename, extension] = name.split('.')
@@ -252,29 +253,86 @@ describe('chat composer', () => {
     )
   })
 
-  it('marks unsupported files and never submits or attaches them through the picker', async () => {
+  it('mixes path-only and text mentions with a pasted image, deduping by path', async () => {
+    await act(async () => changeDraft('Review @work/data'))
+    await act(async () => pressEnter())
     await act(async () => changeDraft('Review @work/spec'))
-    expect(options()[0].getAttribute('aria-disabled')).toBe('true')
-    expect(options()[0].textContent).toContain('Only text files')
+    expect(options()[0].getAttribute('aria-disabled')).toBeNull()
+    expect(options()[0].getAttribute('aria-label')).toBe(
+      'Work/spec.pdf (Path only)',
+    )
+    expect(options()[0].textContent).toContain('Path only')
     await act(async () => options()[0].click())
+    await act(async () => changeDraft('Review @work/spec'))
     await act(async () => pressEnter())
     expect(submit).not.toHaveBeenCalled()
-    expect(host.querySelector('.yolo-acp-note-chip')).toBeNull()
-    expect(textarea.value).toBe('Review @work/spec')
+    expect(host.querySelectorAll('.yolo-acp-note-chip')).toHaveLength(2)
+    expect(textarea.value).toBe('Review ')
+
+    await act(async () => changeDraft('Review @work/photo'))
     await act(async () => pressKey('Escape'))
     expect(host.querySelector('[role="listbox"]')).toBeNull()
-    expect(textarea.value).toBe('Review @work/spec')
+    expect(textarea.value).toBe('Review @work/photo')
+    await act(async () => changeDraft('Review @photo'))
+    await act(async () => pressEnter())
+    expect(host.querySelectorAll('.yolo-acp-path-only-label')).toHaveLength(2)
+    expect(readers).toHaveLength(0)
+
+    await act(async () => pasteImages('clipboard.png'))
+    expect(readers).toHaveLength(1)
+    await act(async () => finishImage(readers[0], 'aW1n'))
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenCalledWith(
+      'Review',
+      [expect.objectContaining({ data: 'aW1n' })],
+      [
+        { path: 'Work/data.csv', name: 'data.csv' },
+        { kind: 'vault-path', path: 'Work/spec.pdf' },
+        { kind: 'vault-path', path: 'Work/photo.png' },
+      ],
+    )
+    expect(textarea.value).toBe('')
+    expect(host.querySelectorAll('.yolo-acp-path-only-label')).toHaveLength(2)
+  })
+
+  it('keeps the path-only draft on failure and prevents mixing it with a slash command', async () => {
+    await act(async () => changeDraft('@spec'))
+    await act(async () => pressEnter())
+    expect(textarea.value).toBe('')
+    expect(sendButton().disabled).toBe(true)
+
+    await act(async () => changeDraft('Review'))
+    submit.mockResolvedValueOnce('failed')
+    await act(async () => pressEnter())
+    expect(textarea.value).toBe('Review')
+    const remove = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Remove attachment: Work/spec.pdf (Path only)"]',
+    )!
+    expect(remove).not.toBeNull()
+
+    await act(async () => changeDraft('  /compact'))
+    expect(sendButton().disabled).toBe(true)
+    expect(host.querySelector('[role="status"]')?.textContent).toContain(
+      'Remove path-only attachments',
+    )
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenCalledTimes(1)
+    await act(async () => remove.click())
+    expect(host.querySelector('.yolo-acp-note-chip')).toBeNull()
+    expect(document.activeElement).toBe(textarea)
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenLastCalledWith('/compact', [], [])
   })
 
   it('leaves Enter to the IME and does not send or select until composition ends', async () => {
-    await act(async () => changeDraft('Review @work/data'))
+    await act(async () => changeDraft('Review @work/spec'))
     await act(async () => pressKey('Enter', { isComposing: true }))
     expect(host.querySelector('.yolo-acp-note-chip')).toBeNull()
     await act(async () => {
       textarea.dispatchEvent(
         new CompositionEvent('compositionstart', { bubbles: true }),
       )
-      changeDraft('Review @work/dat')
+      changeDraft('Review @work/spe')
       pressEnter()
     })
     expect(options()).toHaveLength(0)
@@ -288,7 +346,7 @@ describe('chat composer', () => {
     await act(async () => pressEnter())
     expect(submit).not.toHaveBeenCalled()
     expect(host.querySelector('.yolo-acp-note-chip__name')?.textContent).toBe(
-      'data.csv',
+      'spec.pdf',
     )
   })
 

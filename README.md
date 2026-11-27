@@ -9,6 +9,7 @@ OpenYOLO works on **Obsidian desktop** and requires [opencode](https://opencode.
 ## What you can do
 
 - **Ask about your notes**: automatically include the current note, or attach multiple notes, external text files, and images. Pasting images is supported.
+- **Mention vault files**: type `@` to pick a vault file. Text files attach as usual; other files are marked **Path only** and send their vault-relative path, not their contents. The agent can choose to read them later under its existing permissions. Remove path-only attachments before sending a `/` command.
 - **Read and edit notes**: ask AI to summarize content, organize information, or update notes. See its actions and file changes, and allow or reject permission requests when they appear.
 - **Follow task progress**. Read replies as they arrive, expand or collapse reasoning, and track a todo list.
 - **Browse subagents**. With OpenCode 2, choose **Open subagent session** on the task’s tool card to view live output, tool calls, and history in a read-only view. The task status updates on the same card.

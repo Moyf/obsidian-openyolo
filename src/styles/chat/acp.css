@@ -600,6 +600,16 @@ button.yolo-chat-user-input-submit-button-circle.is-stop {
   white-space: nowrap;
 }
 
+.yolo-acp-path-only-label {
+  flex-shrink: 0;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+.yolo-acp-command-item > .yolo-acp-path-only-label {
+  margin-inline-start: auto;
+}
+
 /* 附件弹层顶部的「添加图片」入口 */
 
 .yolo-acp-attach-actions {

@@ -37,7 +37,9 @@ export const en: TranslationKeys = {
     noteResultsLimited: 'Showing the first 200 matching notes.',
     vaultFiles: 'Vault files',
     noVaultFiles: 'No matching vault files.',
-    vaultFileUnsupported: 'Only text files can be attached here.',
+    vaultFilePathOnly: 'Path only',
+    vaultPathSlashConflict:
+      'Remove path-only attachments before sending a slash command.',
     modePlan: 'Plan',
     modeBuild: 'Build',
     searchModels: 'Search models…',

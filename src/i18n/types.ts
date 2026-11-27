@@ -37,7 +37,8 @@ export type TranslationKeys = {
     noteResultsLimited: string
     vaultFiles: string
     noVaultFiles: string
-    vaultFileUnsupported: string
+    vaultFilePathOnly: string
+    vaultPathSlashConflict: string
     modePlan: string
     modeBuild: string
     searchModels: string

@@ -21,9 +21,11 @@ import { useSettings } from '../../contexts/settings-context'
 import type { SessionModeState } from '../../types/chat'
 
 import {
+  type ComposerAttachment,
   type SubmitResult,
   buildComposerAttachments,
   hasComposerText,
+  hasSlashCommandPrefix,
   isAutoAttachedCurrentNote,
   settleComposerDraft,
 } from './composer'
@@ -74,7 +76,7 @@ type ChatInputProps = {
   onSubmit: (
     text: string,
     images: InputImage[],
-    notes: AttachedNote[],
+    attachments: ComposerAttachment[],
   ) => Promise<SubmitResult>
   onCancel: () => void
   savingToNote?: boolean
@@ -205,6 +207,7 @@ function ChatInput({
   const [text, setText] = useState('')
   const [images, setImages] = useState<InputImage[]>([])
   const [notes, setNotes] = useState<TFile[]>([])
+  const [pathOnlyFiles, setPathOnlyFiles] = useState<TFile[]>([])
   const [externalFiles, setExternalFiles] = useState<AttachedNote[]>([])
   const [excludedCurrentPath, setExcludedCurrentPath] = useState<string | null>(
     null,
@@ -301,7 +304,9 @@ function ChatInput({
       ),
     [currentNote, notes, externalFiles],
   )
-  const canSubmit = hasComposerText(text)
+  const slashWithPaths = pathOnlyFiles.length > 0 && hasSlashCommandPrefix(text)
+  const canSubmit = hasComposerText(text) && !slashWithPaths
+  const pathOnlyLabel = t('chat.vaultFilePathOnly', 'Path only')
 
   const releaseImageUsage = (image: Pick<InputImage, 'size'>) => {
     imageUsageRef.current = {
@@ -456,9 +461,13 @@ function ChatInput({
     }
 
     const file = app.vault.getFileByPath(candidate.path)
-    if (!file || !isTextAttachmentName(file.name)) return
+    if (!file) return
 
-    if (currentNote?.path !== file.path) {
+    if (!isTextAttachmentName(file.name)) {
+      setPathOnlyFiles((prev) =>
+        prev.some((item) => item.path === file.path) ? prev : [...prev, file],
+      )
+    } else if (currentNote?.path !== file.path) {
       setNotes((prev) =>
         prev.some((note) => note.path === file.path) ? prev : [...prev, file],
       )
@@ -503,7 +512,7 @@ function ChatInput({
       composingRef.current ||
       submittingRef.current ||
       pendingImageReadsRef.current.size > 0 ||
-      !hasComposerText(trimmed)
+      !canSubmit
     ) {
       return
     }
@@ -519,7 +528,13 @@ function ChatInput({
       excludedCurrentPath,
     }
     try {
-      const result = await onSubmit(trimmed, draft.images, attachedNotes)
+      const result = await onSubmit(trimmed, draft.images, [
+        ...attachedNotes,
+        ...pathOnlyFiles.map((file): ComposerAttachment => ({
+          kind: 'vault-path',
+          path: file.path,
+        })),
+      ])
       if (!mountedRef.current) return
       const settled = settleComposerDraft(draft, result)
       if (settled !== draft) {
@@ -716,6 +731,7 @@ function ChatInput({
         <div className="yolo-chat-user-input-wrapper">
           {currentNote ||
           notes.length > 0 ||
+          pathOnlyFiles.length > 0 ||
           externalFiles.length > 0 ||
           images.length > 0 ? (
             <div className="yolo-chat-user-input-files">
@@ -757,6 +773,32 @@ function ChatInput({
                   <FileText size={12} className="yolo-acp-note-chip__icon" />
                   <span className="yolo-acp-note-chip__name">
                     {note.extension === 'md' ? note.basename : note.name}
+                  </span>
+                </span>
+              ))}
+              {pathOnlyFiles.map((file) => (
+                <span
+                  key={file.path}
+                  className="yolo-acp-note-chip"
+                  title={file.path}
+                >
+                  <button
+                    type="button"
+                    className="yolo-acp-note-chip__remove"
+                    disabled={disabled || submitting}
+                    aria-label={`${t('chat.removeAttachment', 'Remove attachment')}: ${file.path} (${pathOnlyLabel})`}
+                    onClick={() => {
+                      setPathOnlyFiles((prev) =>
+                        prev.filter((item) => item.path !== file.path),
+                      )
+                      textareaRef.current?.focus()
+                    }}
+                  >
+                    <X size={12} />
+                  </button>
+                  <span className="yolo-acp-note-chip__name">{file.name}</span>
+                  <span className="yolo-acp-path-only-label">
+                    {pathOnlyLabel}
                   </span>
                 </span>
               ))}
@@ -810,6 +852,14 @@ function ChatInput({
           {readingImages ? (
             <div className="yolo-acp-attachment-status" role="status">
               {t('chat.imageReading')}
+            </div>
+          ) : null}
+          {slashWithPaths ? (
+            <div className="yolo-acp-attachment-status" role="status">
+              {t(
+                'chat.vaultPathSlashConflict',
+                'Remove path-only attachments before sending a slash command.',
+              )}
             </div>
           ) : null}
           <div className="yolo-chat-user-input-editor">

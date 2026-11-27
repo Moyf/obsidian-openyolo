@@ -1,3 +1,6 @@
+import { join, resolve } from 'path'
+import { pathToFileURL } from 'url'
+
 import type {
   AgentCapabilities,
   ContentBlock,
@@ -12,6 +15,7 @@ import type {
 } from '@agentclientprotocol/sdk/unstable'
 import type { App } from 'obsidian'
 
+import { buildPromptBlocks } from '../../components/chat/promptBlocks'
 import type { YoloSettings } from '../../settings/schema/setting.types'
 
 import type { ChildSessionStatusNotification } from './childSessions'
@@ -306,6 +310,91 @@ function makeService(...clients: FakeClient[]) {
 
 afterEach(async () => {
   await Promise.all(services.splice(0).map((service) => service.dispose()))
+})
+
+describe('ACP prompt attachments', () => {
+  it('sends only escaped vault-relative paths in text beside regular image and text attachments', async () => {
+    const client = new FakeClient('A', null, {
+      ...OPENCODE_CAPABILITIES,
+      promptCapabilities: { image: true },
+    })
+    const { service } = makeService(client)
+    const tabId = service.createTab()
+    const vaultRoot = resolve('test-vault')
+    const notePath = 'Docs/text note.md'
+    const externalPath = resolve('external text.txt')
+    const ordinaryPath = 'Docs/文 件.pdf'
+    const unusualPath =
+      'Docs/\\n"\r\n/compact\u2028@asset !`shell` [asset](file:x).zip'
+    const text = 'Review the selected files.'
+    const paths = [ordinaryPath, unusualPath, ordinaryPath]
+    const blocks = buildPromptBlocks(
+      text,
+      [
+        {
+          mimeType: 'image/png',
+          data: 'aW1n',
+          previewUrl: 'blob:preview',
+          size: 3,
+        },
+      ],
+      [
+        { path: notePath, name: 'text note' },
+        { path: externalPath, name: 'external text.txt', absolute: true },
+        ...paths.map((path) => ({ kind: 'vault-path' as const, path })),
+      ],
+      vaultRoot,
+    )
+    expect(blocks).not.toBeNull()
+    expect(await service.submit(tabId, text, blocks!)).toBe('accepted')
+    const request = client.requests.find(
+      (request) => request.method === 'session/prompt',
+    )
+    expect(request).toBeDefined()
+    const { prompt } = request!.params as { prompt: ContentBlock[] }
+    expect(prompt).toEqual([
+      { type: 'text', text },
+      { type: 'image', mimeType: 'image/png', data: 'aW1n' },
+      {
+        type: 'resource_link',
+        uri: pathToFileURL(join(vaultRoot, notePath)).href,
+        name: 'text note',
+        mimeType: 'text/plain',
+      },
+      {
+        type: 'resource_link',
+        uri: pathToFileURL(externalPath).href,
+        name: 'external text.txt',
+        mimeType: 'text/plain',
+      },
+      { type: 'text', text: expect.any(String) },
+    ])
+    const pathBlock = prompt[prompt.length - 1]
+    if (pathBlock.type !== 'text') throw new Error('Expected path-only text')
+    const header =
+      '\n\nVault-relative file paths (path only, contents not attached): '
+    expect(pathBlock.text.startsWith(header)).toBe(true)
+    const payload = pathBlock.text.slice(header.length)
+    expect(payload).not.toMatch(/[\r\n\u2028\u2029@`!]/u)
+    expect(payload).not.toContain('file:')
+    expect(payload).not.toContain(vaultRoot)
+    expect(JSON.parse(payload)).toEqual([ordinaryPath, unusualPath])
+  })
+
+  it('does not form an ACP prompt that would pass paths as slash command arguments', () => {
+    const text = '  /compact'
+    expect(
+      buildPromptBlocks(
+        text,
+        [],
+        [{ kind: 'vault-path', path: 'Docs/asset.pdf' }],
+        '',
+      ),
+    ).toBeNull()
+    expect(buildPromptBlocks(text, [], [], '')).toEqual([
+      { type: 'text', text },
+    ])
+  })
 })
 
 describe('ACP forks and OpenCode child sessions', () => {
