@@ -958,7 +958,7 @@ function ChatInput({
                 >
                   <FileText size={12} className="yolo-acp-note-chip__icon" />
                   <span className="yolo-acp-note-chip__name">
-                    {currentDocumentLabel} · {currentNote.basename}
+                    {currentNote.basename}
                   </span>
                 </AttachmentChip>
               ) : null}

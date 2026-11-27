@@ -262,6 +262,11 @@ describe('chat composer', () => {
     expect(
       currentChip()?.parentElement?.querySelectorAll('button'),
     ).toHaveLength(1)
+    expect(currentChip()?.textContent).toBe('Shared')
+    const labelId = currentChip()?.getAttribute('aria-labelledby')
+    expect(labelId && document.getElementById(labelId)?.textContent).toBe(
+      'Current document: Shared',
+    )
     expect(textarea.value).toBe(literal)
     expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([3, 6])
     await act(async () => selectionToggle()?.click())
