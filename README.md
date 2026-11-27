@@ -9,7 +9,7 @@ OpenYOLO works on **Obsidian desktop** and requires [opencode](https://opencode.
 ## What you can do
 
 - **Ask about your notes**: automatically include the current note, or attach multiple notes, external text files, and images. Pasting images is supported.
-- **Mention vault files**: type `@` to pick a vault file. Text files attach as usual; other files are marked **Path only** and send their vault-relative path, not their contents. The agent can choose to read them later under its existing permissions. Remove path-only attachments before sending a `/` command.
+- **Mention vault files**: type `@` to pick a vault file. Text files attach as usual; other files are marked **Path only** and send their vault-relative path, not their contents. The agent can choose to read them later under its existing permissions. Disable or remove path-only attachments before sending a `/` command.
 - **Read and edit notes**: ask AI to summarize content, organize information, or update notes. See its actions and file changes, and allow or reject permission requests when they appear.
 - **Follow task progress**. Read replies as they arrive, expand or collapse reasoning, and track a todo list.
 - **Browse subagents**. With OpenCode 2, choose **Open subagent session** on the task’s tool card to view live output, tool calls, and history in a read-only view. The task status updates on the same card.
@@ -33,9 +33,13 @@ Obsidian / OpenYOLO ←→ ACP ←→ opencode ←→ AI model
 
 ### Ask about selected text
 
-Select text in a Markdown editor and click the OpenYOLO ribbon icon or run an **Open chat** hotkey while the editor still has focus. An untouched draft gets a **Selected text** chip without changing what you typed. If chat is already visible, your draft already contains text, or the command palette has taken focus, use **Attach selection to OpenYOLO draft** from the editor context menu or the **Attach editor selection to chat draft** command. Simply clicking into the sidebar does not capture a selection.
+Select text in a Markdown editor, then click or move focus directly into the OpenYOLO input box in the same window. The **Selected text** chip appears without changing your draft. To open chat with a selection and an empty draft, click the OpenYOLO ribbon icon or use an **Open chat** hotkey while the editor still has focus. If focus already moved elsewhere or chat is in another window, use **Attach selection to OpenYOLO draft** from the editor context menu or the **Attach editor selection to chat draft** command. Selecting text in Reading view does not attach it.
 
-The chip holds a copy of exactly what you selected, including unsaved edits and partial lines. It stays the same when you edit or switch notes. The separate **Attach current note** setting still controls the whole-note chip; removing either chip does not affect the other. To capture again after removing the excerpt, start a new draft. Type a prompt and send it when ready.
+The chip previews the start of the excerpt; hover it for the source path and line range. It holds an exact copy, including unsaved edits and partial lines, so editing or switching notes won't change it. Click the chip to exclude or re-include that excerpt. Start a new draft to capture a different selection.
+
+When **Attach current note** is enabled, click the **Current document** chip to exclude or re-include the automatically attached note for this draft. The excluded chip stays visible. This does not change the global setting, the excerpt, or any explicit `@` attachments. A successful send or a new draft restores the global default.
+
+Click a file chip to toggle whether it is included, or click its **×** to remove it from the draft.
 
 For manual installation, download `main.js`, `manifest.json`, and `styles.css` from the [latest release](https://github.com/Kamijoucen/obsidian-openyolo/releases/latest). Place them in `.obsidian/plugins/openyolo/` in your vault, then enable OpenYOLO under **Settings → Community plugins**.
 
@@ -45,7 +49,7 @@ If OpenYOLO cannot find opencode, set its executable path in the plugin settings
 
 ### Reference a skill in a draft
 
-With native Windows OpenCode V2 connected, type `/` at the start of the draft or after whitespace, then type part of a skill ID. Use **↑/↓** and **Enter** or **Tab** to insert a highlighted `[skill:ID]` reference at the caret. **Esc** closes the picker; **Backspace** at the reference or **Undo** removes it. Choosing a result does not send anything. At the draft head, **Commands** and **Skills** are separate, even if both contain the same name.
+With native Windows OpenCode V2 connected, type `/` at the start of the draft or after whitespace, then type part of a skill ID. Use **↑/↓** and **Enter** or **Tab** to insert a highlighted `/ID` reference at the caret. **Esc** closes the picker; **Backspace** at the reference or **Undo** removes it. Choosing a result does not send anything. At the draft head, **Commands** and **Skills** are separate, even if both contain the same name. Typing or pasting `/ID` is not the same as picking a skill.
 
 The picker reads bounded frontmatter metadata from standard user directories and the exact Vault root used for this ACP session (or its first session setup for a new draft). It does not use the active note, search Vault ancestors, or follow extra configured catalogs. Rows marked **Vault** come from that Vault. IDs are case-sensitive and come from the root Markdown filename or the folder containing `SKILL.md`, not the frontmatter name. The picker supports IDs up to 128 letters, marks, digits, dots, underscores, or hyphens, and standard native `opencode`/`opencode2` Windows launches with no extra ACP arguments.
 

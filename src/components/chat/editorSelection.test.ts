@@ -4,10 +4,20 @@ import {
   EditorSelectionInbox,
   captureEditorSelection,
   selectionLineRange,
+  selectionPreview,
   selectionPrompt,
 } from './editorSelection'
 
 describe('editor selection capture', () => {
+  it('previews a short grapheme-safe prefix without changing the source text', () => {
+    const prefix = `${'x'.repeat(31)}👩🏽‍💻`
+    const text = `${prefix}e\u0301 after`
+    expect(selectionPreview(text)).toBe(`${prefix}…`)
+    expect(selectionPreview('  abc\n  简体  ')).toBe('abc 简体')
+    expect(selectionPreview(`e${'\u0301'.repeat(300)} after`)).toBe('…')
+    expect(selectionPreview('  \t\n  ')).toBe('…')
+  })
+
   it('reads the exact editor buffer and an inclusive 1-based line range', () => {
     const file = { extension: 'md', path: 'Drafts/Test.md' } as TFile
     const getSelection = jest.fn(() => '  unsaved context\n')
@@ -48,10 +58,13 @@ describe('editor selection capture', () => {
     const inbox = new EditorSelectionInbox()
     const request = {
       snapshot: { path: 'One.md', text: 'one' },
-      explicit: false,
+      source: 'open' as const,
     }
     inbox.offer(request)
-    inbox.offer({ snapshot: { path: 'Two.md', text: 'two' }, explicit: true })
+    inbox.offer({
+      snapshot: { path: 'Two.md', text: 'two' },
+      source: 'explicit',
+    })
     const receiver = jest.fn()
     inbox.connect(receiver)()
     expect(receiver).toHaveBeenCalledTimes(1)
@@ -63,7 +76,7 @@ describe('editor selection capture', () => {
 
   it('does not deliver a request discarded before the composer connects', () => {
     const inbox = new EditorSelectionInbox()
-    inbox.offer({ snapshot: { path: 'One.md', text: 'one' }, explicit: false })
+    inbox.offer({ snapshot: { path: 'One.md', text: 'one' }, source: 'open' })
     inbox.discardPending()
     const receiver = jest.fn()
     inbox.connect(receiver)()

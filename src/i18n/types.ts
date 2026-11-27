@@ -26,8 +26,10 @@ export type TranslationKeys = {
     attach: string
     removeAttachment: string
     selectedText: string
+    currentDocument: string
+    enableCurrentDocument: string
+    disableCurrentDocument: string
     selectionLinePrefix: string
-    removeSelectedText: string
     slashSuggestions: string
     slashCommands: string
     slashSkills: string

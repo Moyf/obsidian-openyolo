@@ -29,19 +29,20 @@ import { useSettings } from '../../contexts/settings-context'
 import type { SlashSkill } from '../../core/acp/userSkills'
 import type { SessionModeState } from '../../types/chat'
 
+import { AttachmentChip } from './AttachmentChip'
 import {
   type ComposerAttachment,
   type SubmitResult,
   buildComposerAttachments,
   hasComposerText,
   hasSlashCommandPrefix,
-  isAutoAttachedCurrentNote,
   settleComposerDraft,
 } from './composer'
 import {
   type EditorSelectionInbox,
   type EditorSelectionSnapshot,
   selectionLineRange,
+  selectionPreview,
 } from './editorSelection'
 import {
   IMAGE_ATTACHMENT_LIMITS,
@@ -63,11 +64,14 @@ import {
 import {
   replaceDraftRange,
   skillReferences,
+  skillTag,
   skillToken,
   slashAtCaret,
+  visibleDraftText,
 } from './skillReferences'
 import { type SlashCandidate, SlashPicker } from './SlashPicker'
 import { useActiveFile } from './useActiveFile'
+import { useFileChips } from './useFileChips'
 import {
   type VaultFileMention,
   findVaultFileMention,
@@ -101,6 +105,7 @@ type ChatInputProps = {
     attachments: ComposerAttachment[],
     selection?: EditorSelectionSnapshot,
     skillIds?: string[],
+    leadingSkill?: boolean,
   ) => Promise<SubmitResult>
   onCancel: () => void
   savingToNote?: boolean
@@ -233,12 +238,14 @@ function ChatInput({
   const inputHistory = useInputHistory()
   const [text, setText] = useState('')
   const [images, setImages] = useState<InputImage[]>([])
-  const [notes, setNotes] = useState<TFile[]>([])
-  const [pathOnlyFiles, setPathOnlyFiles] = useState<TFile[]>([])
-  const [externalFiles, setExternalFiles] = useState<AttachedNote[]>([])
-  const [excludedCurrentPath, setExcludedCurrentPath] = useState<string | null>(
-    null,
-  )
+  const noteChips = useFileChips<TFile>()
+  const pathChips = useFileChips<TFile>()
+  const externalChips = useFileChips<AttachedNote>()
+  const { chips: notes } = noteChips
+  const { chips: pathOnlyFiles } = pathChips
+  const { chips: externalFiles } = externalChips
+  const [omitCurrentNote, setOmitCurrentNote] = useState(false)
+  const [omitSelection, setOmitSelection] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [readingImages, setReadingImages] = useState(false)
   const [attachmentError, setAttachmentError] = useState<string | null>(null)
@@ -248,7 +255,10 @@ function ChatInput({
     loader: NonNullable<ChatInputProps['loadSkills']>
     items: SlashSkill[]
   }>()
-  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set())
+  const [picked, setPicked] = useState<ReadonlyMap<string, string>>(
+    () => new Map(),
+  )
+  const nextSkillTag = useRef(0)
   const slashObservation = useRef<{
     text: string
     start: number
@@ -284,7 +294,7 @@ function ChatInput({
   }
 
   useLayoutEffect(() => {
-    return selectionInbox?.connect(({ snapshot, explicit }) => {
+    return selectionInbox?.connect(({ snapshot, source }) => {
       const textarea = textareaRef.current
       if (
         !textarea ||
@@ -292,7 +302,7 @@ function ChatInput({
         submittingRef.current ||
         composingRef.current ||
         capturedSelection.current ||
-        (!explicit && hasComposerText(textarea.value))
+        (source === 'open' && hasComposerText(textarea.value))
       )
         return
       capturedSelection.current = true
@@ -348,41 +358,48 @@ function ChatInput({
   }, [])
 
   const currentNote =
-    settings.attachCurrentNote &&
-    activeFile &&
-    activeFile.extension === 'md' &&
-    activeFile.path !== excludedCurrentPath &&
-    !notes.some((note) => note.path === activeFile.path)
+    settings.attachCurrentNote && activeFile && activeFile.extension === 'md'
       ? activeFile
       : null
 
-  const activePath = activeFile?.path ?? null
-  useEffect(() => {
-    setExcludedCurrentPath(null)
-  }, [activePath])
-
-  const selectedNotePaths = useMemo(() => {
-    const paths = new Set(notes.map((note) => note.path))
-    if (currentNote) paths.add(currentNote.path)
-    return paths
-  }, [notes, currentNote])
+  const selectedNotePaths = useMemo(
+    () => new Set(notes.map(({ file }) => file.path)),
+    [notes],
+  )
 
   const attachedNotes = useMemo(
     () =>
       buildComposerAttachments(
-        currentNote
+        currentNote && !omitCurrentNote
           ? { path: currentNote.path, name: currentNote.basename }
           : null,
-        notes.map((note) => ({
-          path: note.path,
-          name: note.extension === 'md' ? note.basename : note.name,
-        })),
-        externalFiles,
+        notes.flatMap(({ file, included }) =>
+          included
+            ? [
+                {
+                  path: file.path,
+                  name: file.extension === 'md' ? file.basename : file.name,
+                },
+              ]
+            : [],
+        ),
+        externalFiles.flatMap(({ file, included }) => (included ? [file] : [])),
       ),
-    [currentNote, notes, externalFiles],
+    [currentNote, omitCurrentNote, notes, externalFiles],
   )
-  const slashWithPaths = pathOnlyFiles.length > 0 && hasSlashCommandPrefix(text)
-  const canSubmit = hasComposerText(text) && !slashWithPaths
+  const references = useMemo(
+    () => skillReferences(text, picked),
+    [text, picked],
+  )
+  const visibleText = visibleDraftText(text)
+  const leadingSkill =
+    references.length > 0 &&
+    !visibleDraftText(text.slice(0, references[0].start)).trim()
+  const slashWithPaths =
+    pathOnlyFiles.some(({ included }) => included) &&
+    !leadingSkill &&
+    hasSlashCommandPrefix(visibleText)
+  const canSubmit = hasComposerText(visibleText) && !slashWithPaths
   const pathOnlyLabel = t('chat.vaultFilePathOnly', 'Path only')
 
   const releaseImageUsage = (image: Pick<InputImage, 'size'>) => {
@@ -474,40 +491,6 @@ function ChatInput({
     }
   }
 
-  const toggleNote = (file: TFile) => {
-    if (
-      isAutoAttachedCurrentNote(
-        settings.attachCurrentNote,
-        activeFile?.path ?? null,
-        file.path,
-      )
-    ) {
-      setExcludedCurrentPath(
-        selectedNotePaths.has(file.path) ? file.path : null,
-      )
-      setNotes((prev) => prev.filter((note) => note.path !== file.path))
-      return
-    }
-    setNotes((prev) =>
-      prev.some((note) => note.path === file.path)
-        ? prev.filter((note) => note.path !== file.path)
-        : [...prev, file],
-    )
-  }
-
-  const removeNote = (file: TFile) => {
-    if (
-      isAutoAttachedCurrentNote(
-        settings.attachCurrentNote,
-        activePath,
-        file.path,
-      )
-    ) {
-      setExcludedCurrentPath(file.path)
-    }
-    setNotes((prev) => prev.filter((note) => note.path !== file.path))
-  }
-
   const mentionOpen = mention !== null && !disabled && !submitting
   const indexedFiles = useMemo(
     () => (mentionOpen ? app.vault.getFiles() : []),
@@ -541,13 +524,9 @@ function ChatInput({
     if (!file) return
 
     if (!isTextAttachmentName(file.name)) {
-      setPathOnlyFiles((prev) =>
-        prev.some((item) => item.path === file.path) ? prev : [...prev, file],
-      )
-    } else if (currentNote?.path !== file.path) {
-      setNotes((prev) =>
-        prev.some((note) => note.path === file.path) ? prev : [...prev, file],
-      )
+      pathChips.add(file)
+    } else {
+      noteChips.add(file)
     }
     editText(removeVaultFileMention(textarea.value, token))
     historyCaretRef.current = token.start
@@ -601,10 +580,6 @@ function ChatInput({
     }
   }, [slashEditing, loadSkills])
 
-  const references = useMemo(
-    () => skillReferences(text, picked),
-    [text, picked],
-  )
   const syncMirror = (textarea: HTMLTextAreaElement) => {
     const mirror = mirrorRef.current
     if (!mirror) return
@@ -661,13 +636,15 @@ function ChatInput({
       live.query !== slash.query
     )
       return
-    const skill = candidate.kind === 'skill'
-    const token = skill
-      ? skillToken(candidate.item.id)
-      : `/${candidate.item.name}`
     const spacing = live.end === textarea.value.length ? ' ' : ''
+    let token = `/${candidate.item.name}`
+    if (candidate.kind === 'skill') {
+      const id = candidate.item.id
+      const tag = picked.get(id) ?? skillTag(nextSkillTag.current++)
+      token = skillToken(id, tag)
+      if (!picked.has(id)) setPicked(new Map([...picked, [id, tag]]))
+    }
     replaceSlashRange(textarea, live.start, live.end, token + spacing)
-    if (skill) setPicked((ids) => new Set([...ids, candidate.item.id]))
   }
 
   useLayoutEffect(() => {
@@ -682,7 +659,7 @@ function ChatInput({
   }, [text])
 
   const doSubmit = async () => {
-    const trimmed = text.trim()
+    const trimmed = visibleText.trim()
     if (
       running ||
       disabled ||
@@ -703,33 +680,37 @@ function ChatInput({
       images: imagesRef.current,
       notes,
       externalFiles,
-      excludedCurrentPath,
+      omitCurrentNote,
     }
     try {
       const attachments: ComposerAttachment[] = [
         ...attachedNotes,
-        ...pathOnlyFiles.map((file): ComposerAttachment => ({
-          kind: 'vault-path',
-          path: file.path,
-        })),
+        ...pathOnlyFiles.flatMap(({ file, included }): ComposerAttachment[] =>
+          included ? [{ kind: 'vault-path', path: file.path }] : [],
+        ),
       ]
+      const selection = omitSelection
+        ? undefined
+        : (editorSelection ?? undefined)
       const result = references.length
         ? await onSubmit(
             trimmed,
             draft.images,
             attachments,
-            editorSelection ?? undefined,
+            selection,
             references.map(({ id }) => id),
+            leadingSkill,
           )
-        : editorSelection
-          ? await onSubmit(trimmed, draft.images, attachments, editorSelection)
+        : selection
+          ? await onSubmit(trimmed, draft.images, attachments, selection)
           : await onSubmit(trimmed, draft.images, attachments)
       if (!mountedRef.current) return
       const settled = settleComposerDraft(draft, result)
       if (settled !== draft) {
         capturedSelection.current = false
         setEditorSelection(null)
-        setPicked(new Set())
+        setOmitSelection(false)
+        setPicked(new Map())
         historyNavigation.current.reset()
         for (const image of draft.images) {
           releaseImageUsage(image)
@@ -741,7 +722,7 @@ function ChatInput({
         imagesRef.current = remainingImages
         setText((current) => (current === draft.text ? settled.text : current))
         setImages(remainingImages)
-        setExcludedCurrentPath(settled.excludedCurrentPath)
+        setOmitCurrentNote(settled.omitCurrentNote)
       }
     } catch {
       // A rejected submission has failed; leave the draft intact for retry.
@@ -873,7 +854,36 @@ function ChatInput({
     if (imageFiles.length > 0) {
       event.preventDefault()
       queueImageFiles(imageFiles)
+      return
     }
+    const pasted = event.clipboardData.getData('text/plain')
+    const clean = visibleDraftText(pasted)
+    if (pasted !== clean) {
+      event.preventDefault()
+      const textarea = textareaRef.current
+      if (textarea)
+        replaceSlashRange(
+          textarea,
+          textarea.selectionStart,
+          textarea.selectionEnd,
+          clean,
+        )
+    }
+  }
+
+  const copyReferenceText = (
+    event: React.ClipboardEvent<HTMLTextAreaElement>,
+    cut: boolean,
+  ) => {
+    const textarea = event.currentTarget
+    const { value, selectionStart: start, selectionEnd: end } = textarea
+    if (start === end) return
+    const copied = value.slice(start, end)
+    const clean = visibleDraftText(copied)
+    if (copied === clean) return
+    event.preventDefault()
+    event.clipboardData.setData('text/plain', clean)
+    if (cut) replaceSlashRange(textarea, start, end, '')
   }
 
   const handleFiles = (files: FileList | null) => {
@@ -887,28 +897,25 @@ function ChatInput({
       if (isTextLikeFile(file)) {
         const absolutePath = resolveFilePath(file)
         if (absolutePath) {
-          setExternalFiles((prev) =>
-            prev.some((item) => item.path === absolutePath)
-              ? prev
-              : [...prev, { name: file.name, path: absolutePath }],
-          )
+          externalChips.add({ name: file.name, path: absolutePath })
         }
       }
     }
   }
 
   const modelOption = findConfigOption(configOptions, 'model')
-  const selectionName = editorSelection?.path.split('/').pop()
+  const currentDocumentLabel = t('chat.currentDocument', 'Current document')
+  const selectionLabel = t('chat.selectedText', 'Selected text')
   const selectionLines = selectionLineRange(editorSelection?.lines)
-  const selectionSummary = [
-    t('chat.selectedText', 'Selected text'),
-    selectionName,
-    selectionLines
-      ? `${t('chat.selectionLinePrefix', 'L')}${selectionLines}`
-      : '',
-  ]
-    .filter(Boolean)
-    .join(' · ')
+  const selectionTooltip = selectionLines
+    ? `${editorSelection?.path}\n${t('chat.selectionLinePrefix', 'L')}${selectionLines}`
+    : (editorSelection?.path ?? '')
+  const excerptPreview = useMemo(
+    () => (editorSelection ? selectionPreview(editorSelection.text) : ''),
+    [editorSelection],
+  )
+  const chipDisabled = disabled || submitting
+  const removeLabel = t('chat.removeAttachment', 'Remove attachment')
   const effortOption =
     findConfigOption(configOptions, 'thought_level') ??
     configOptions.find((option) => option.id === 'effort') ??
@@ -941,117 +948,93 @@ function ChatInput({
           images.length > 0 ? (
             <div className="yolo-chat-user-input-files">
               {currentNote ? (
-                <span
-                  className="yolo-acp-note-chip is-current"
-                  title={currentNote.path}
+                <AttachmentChip
+                  className="is-current"
+                  disabled={chipDisabled}
+                  included={!omitCurrentNote}
+                  label={`${currentDocumentLabel}: ${currentNote.basename}`}
+                  tooltip={`${omitCurrentNote ? t('chat.enableCurrentDocument') : t('chat.disableCurrentDocument')}\n${currentNote.path}`}
+                  onToggle={() => setOmitCurrentNote((muted) => !muted)}
                 >
-                  <button
-                    type="button"
-                    className="yolo-acp-note-chip__remove"
-                    disabled={disabled || submitting}
-                    aria-label={`${t('chat.removeAttachment', 'Remove attachment')}: ${currentNote.basename}`}
-                    onClick={() => setExcludedCurrentPath(currentNote.path)}
-                  >
-                    <X size={12} />
-                  </button>
                   <FileText size={12} className="yolo-acp-note-chip__icon" />
                   <span className="yolo-acp-note-chip__name">
-                    {currentNote.basename}
+                    {currentDocumentLabel} · {currentNote.basename}
                   </span>
-                </span>
+                </AttachmentChip>
               ) : null}
               {editorSelection ? (
-                <span
-                  className="yolo-acp-note-chip is-selection"
-                  title={`${selectionSummary}\n${editorSelection.path}`}
+                <AttachmentChip
+                  className="is-selection"
+                  disabled={chipDisabled}
+                  included={!omitSelection}
+                  label={`${selectionLabel}: ${excerptPreview}`}
+                  tooltip={selectionTooltip}
+                  onToggle={() => setOmitSelection((muted) => !muted)}
                 >
-                  <button
-                    type="button"
-                    className="yolo-acp-note-chip__remove"
-                    disabled={disabled || submitting}
-                    aria-label={t(
-                      'chat.removeSelectedText',
-                      'Remove selected text',
-                    )}
-                    onClick={() => setEditorSelection(null)}
-                  >
-                    <X size={12} />
-                  </button>
                   <TextSelect size={12} className="yolo-acp-note-chip__icon" />
                   <span className="yolo-acp-note-chip__name">
-                    {selectionSummary}
+                    {excerptPreview}
                   </span>
-                </span>
+                </AttachmentChip>
               ) : null}
-              {notes.map((note) => (
-                <span
-                  key={note.path}
-                  className="yolo-acp-note-chip"
-                  title={note.path}
-                >
-                  <button
-                    type="button"
-                    className="yolo-acp-note-chip__remove"
-                    disabled={disabled || submitting}
-                    aria-label={`${t('chat.removeAttachment', 'Remove attachment')}: ${note.extension === 'md' ? note.basename : note.name}`}
-                    onClick={() => removeNote(note)}
-                  >
-                    <X size={12} />
-                  </button>
-                  <FileText size={12} className="yolo-acp-note-chip__icon" />
-                  <span className="yolo-acp-note-chip__name">
-                    {note.extension === 'md' ? note.basename : note.name}
-                  </span>
-                </span>
-              ))}
-              {pathOnlyFiles.map((file) => (
-                <span
-                  key={file.path}
-                  className="yolo-acp-note-chip"
-                  title={file.path}
-                >
-                  <button
-                    type="button"
-                    className="yolo-acp-note-chip__remove"
-                    disabled={disabled || submitting}
-                    aria-label={`${t('chat.removeAttachment', 'Remove attachment')}: ${file.path} (${pathOnlyLabel})`}
-                    onClick={() => {
-                      setPathOnlyFiles((prev) =>
-                        prev.filter((item) => item.path !== file.path),
-                      )
-                      textareaRef.current?.focus()
+              {notes.map(({ file, included }) => {
+                const name = file.extension === 'md' ? file.basename : file.name
+                return (
+                  <AttachmentChip
+                    key={`note:${file.path}`}
+                    disabled={chipDisabled}
+                    included={included}
+                    label={file.path}
+                    tooltip={file.path}
+                    onToggle={() => noteChips.toggle(file.path)}
+                    removal={{
+                      label: `${removeLabel}: ${name}`,
+                      onClick: () => noteChips.remove(file.path),
                     }}
                   >
-                    <X size={12} />
-                  </button>
+                    <FileText size={12} className="yolo-acp-note-chip__icon" />
+                    <span className="yolo-acp-note-chip__name">{name}</span>
+                  </AttachmentChip>
+                )
+              })}
+              {pathOnlyFiles.map(({ file, included }) => (
+                <AttachmentChip
+                  key={file.path}
+                  disabled={chipDisabled}
+                  included={included}
+                  label={`${file.path} (${pathOnlyLabel})`}
+                  tooltip={`${file.path} (${pathOnlyLabel})`}
+                  onToggle={() => pathChips.toggle(file.path)}
+                  removal={{
+                    label: `${removeLabel}: ${file.path} (${pathOnlyLabel})`,
+                    onClick: () => {
+                      pathChips.remove(file.path)
+                      textareaRef.current?.focus()
+                    },
+                  }}
+                >
                   <span className="yolo-acp-note-chip__name">{file.name}</span>
                   <span className="yolo-acp-path-only-label">
                     {pathOnlyLabel}
                   </span>
-                </span>
+                </AttachmentChip>
               ))}
-              {externalFiles.map((file) => (
-                <span
+              {externalFiles.map(({ file, included }) => (
+                <AttachmentChip
                   key={file.path}
-                  className="yolo-acp-note-chip"
-                  title={file.path}
+                  disabled={chipDisabled}
+                  included={included}
+                  label={file.name}
+                  tooltip={file.path}
+                  onToggle={() => externalChips.toggle(file.path)}
+                  removal={{
+                    label: `${removeLabel}: ${file.name}`,
+                    onClick: () => externalChips.remove(file.path),
+                  }}
                 >
-                  <button
-                    type="button"
-                    className="yolo-acp-note-chip__remove"
-                    disabled={disabled || submitting}
-                    aria-label={`${t('chat.removeAttachment', 'Remove attachment')}: ${file.name}`}
-                    onClick={() =>
-                      setExternalFiles((prev) =>
-                        prev.filter((item) => item.path !== file.path),
-                      )
-                    }
-                  >
-                    <X size={12} />
-                  </button>
                   <Paperclip size={12} className="yolo-acp-note-chip__icon" />
                   <span className="yolo-acp-note-chip__name">{file.name}</span>
-                </span>
+                </AttachmentChip>
               ))}
               {images.map((image, index) => (
                 <div key={image.previewUrl} className="yolo-acp-input-image">
@@ -1086,7 +1069,7 @@ function ChatInput({
             <div className="yolo-acp-attachment-status" role="status">
               {t(
                 'chat.vaultPathSlashConflict',
-                'Remove path-only attachments before sending a slash command.',
+                'Disable or remove path-only attachments before sending a slash command.',
               )}
             </div>
           ) : null}
@@ -1097,10 +1080,12 @@ function ChatInput({
                 aria-hidden="true"
                 ref={mirrorRef}
               >
-                {references.map(({ start, end }, index) => (
+                {references.map(({ id, start, end }, index) => (
                   <span key={start}>
                     {text.slice(references[index - 1]?.end ?? 0, start)}
-                    <mark>{text.slice(start, end)}</mark>
+                    {text[start]}
+                    <mark>/{id}</mark>
+                    {text.slice(start + id.length + 2, end)}
                   </span>
                 ))}
                 {text.slice(references[references.length - 1].end)}
@@ -1182,13 +1167,15 @@ function ChatInput({
               }}
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
+              onCopy={(event) => copyReferenceText(event, false)}
+              onCut={(event) => copyReferenceText(event, true)}
             />
           </div>
           <div className="yolo-chat-user-input-send-row">
             <NotePicker
               selected={selectedNotePaths}
               disabled={disabled || submitting}
-              onToggle={toggleNote}
+              onToggle={noteChips.togglePresence}
               onPickFile={() => fileInputRef.current?.click()}
             />
             <input

@@ -3155,9 +3155,15 @@ button.yolo-assistant-message-metadata-toggle:hover {
   border: 0;
   font: inherit;
   color: transparent;
-  background: color-mix(in srgb, var(--interactive-accent) 24%, transparent);
-  border-radius: 3px;
-  box-shadow: inset 0 -1px var(--interactive-accent);
+  background: color-mix(
+    in srgb,
+    var(--background-primary) 85%,
+    var(--text-normal)
+  );
+  border-radius: var(--radius-s);
+  box-shadow: none;
+  text-shadow: none;
+  filter: none;
 }
 
 .yolo-acp-slash-heading {
@@ -3189,10 +3195,8 @@ button.yolo-chat-user-input-submit-button-circle.is-stop {
 .yolo-acp-note-chip {
   display: inline-flex;
   align-items: center;
-  gap: var(--size-2-1);
   max-width: 200px;
   height: 22px;
-  padding: 0 var(--size-2-2);
   font-size: var(--font-ui-smaller);
   line-height: 1;
   color: var(--text-muted);
@@ -3205,11 +3209,48 @@ button.yolo-chat-user-input-submit-button-circle.is-stop {
   background: var(--background-modifier-hover);
 }
 
+.yolo-acp-note-chip.is-current[data-included='true'] {
+  color: var(--text-normal);
+  background: var(--background-secondary);
+}
+
+.yolo-acp-note-chip[data-included='false'] {
+  color: var(--text-faint);
+  border-style: dashed;
+}
+
+button.yolo-acp-note-chip__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-2-1);
+  min-width: 0;
+  height: 100%;
+  padding: 0 var(--size-2-2);
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+button.yolo-acp-note-chip__toggle:focus-visible,
+button.yolo-acp-note-chip__remove:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+}
+
+.yolo-acp-chip-tooltip {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 .yolo-acp-note-chip__remove {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   height: auto;
-  padding: 0;
+  padding: 0 0 0 var(--size-2-2);
   background: transparent;
   border: none;
   box-shadow: none;
@@ -3236,6 +3277,10 @@ button.yolo-chat-user-input-submit-button-circle.is-stop {
   flex-shrink: 0;
   font-size: var(--font-ui-smaller);
   color: var(--text-muted);
+}
+
+.yolo-acp-note-chip[data-included='false'] .yolo-acp-path-only-label {
+  color: inherit;
 }
 
 .yolo-acp-command-item > .yolo-acp-path-only-label {

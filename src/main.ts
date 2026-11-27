@@ -109,10 +109,8 @@ export default class YoloPlugin extends Plugin {
       id: 'attach-editor-selection',
       name: t('commands.attachEditorSelection'),
       editorCheckCallback: (checking, editor, info) => {
-        if (
-          this.app.workspace.getActiveViewOfType(MarkdownView)?.editor !==
-          editor
-        ) {
+        const view = this.app.workspace.getActiveViewOfType(MarkdownView)
+        if (view?.getMode() !== 'source' || view.editor !== editor) {
           return false
         }
         if (info.file?.extension !== 'md' || !editor.somethingSelected())
@@ -120,7 +118,7 @@ export default class YoloPlugin extends Plugin {
         if (!checking)
           this.openWithSelection(
             captureEditorSelection(editor, info.file),
-            true,
+            'explicit',
           )
         return true
       },
@@ -133,7 +131,7 @@ export default class YoloPlugin extends Plugin {
           item
             .setTitle(t('commands.attachEditorSelectionMenu'))
             .setIcon(YOLO_ICON_ID)
-            .onClick(() => this.openWithSelection(snapshot, true)),
+            .onClick(() => this.openWithSelection(snapshot, 'explicit')),
         )
       }),
     )
@@ -196,27 +194,29 @@ export default class YoloPlugin extends Plugin {
   }
 
   private openChat() {
-    const source = this.app.workspace.activeEditor
-    const snapshot = source?.editor?.hasFocus()
-      ? captureEditorSelection(source.editor, source.file)
-      : null
-    this.openWithSelection(snapshot, false)
+    const view = this.app.workspace.getActiveViewOfType(MarkdownView)
+    const snapshot =
+      view?.getMode() === 'source' && view.editor.hasFocus()
+        ? captureEditorSelection(view.editor, view.file)
+        : null
+    this.openWithSelection(snapshot, 'open')
   }
 
   private openWithSelection(
     snapshot: EditorSelectionSnapshot | null,
-    explicit: boolean,
+    source: 'open' | 'explicit',
   ) {
+    const request = snapshot ? { snapshot, source } : null
     const existing = this.app.workspace.getLeavesOfType(CHAT_VIEW_TYPE)[0]
     if (existing?.view instanceof ChatView) {
       // Target the current draft before yielding to a sidebar reveal.
-      if (snapshot) existing.view.selectionInbox.offer({ snapshot, explicit })
+      if (request) existing.view.selectionInbox.offer(request)
       void this.app.workspace.revealLeaf(existing)
       return
     }
     void this.activateView().then((view) => {
-      if (snapshot && !this.unloading) {
-        view?.selectionInbox.offer({ snapshot, explicit })
+      if (request && !this.unloading) {
+        view?.selectionInbox.offer(request)
       }
     })
   }

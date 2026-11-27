@@ -1,7 +1,6 @@
 import {
   buildComposerAttachments,
   hasComposerText,
-  isAutoAttachedCurrentNote,
   settleComposerDraft,
 } from './composer'
 
@@ -44,30 +43,16 @@ describe('hasComposerText', () => {
   })
 })
 
-describe('isAutoAttachedCurrentNote', () => {
-  it('only reserves the active note while automatic attachment is enabled', () => {
-    expect(isAutoAttachedCurrentNote(true, 'current.md', 'current.md')).toBe(
-      true,
-    )
-    expect(isAutoAttachedCurrentNote(false, 'current.md', 'current.md')).toBe(
-      false,
-    )
-    expect(isAutoAttachedCurrentNote(true, 'current.md', 'other.md')).toBe(
-      false,
-    )
-  })
-})
-
 describe('settleComposerDraft', () => {
   const draft = {
     text: 'question',
     images: [{ data: 'image' }],
     notes: [{ path: 'selected.md' }],
     externalFiles: [{ path: '/tmp/context.txt' }],
-    excludedCurrentPath: 'current.md',
+    omitCurrentNote: true,
   }
 
-  it('clears only text and images when accepted', () => {
+  it('clears text and images and restores automatic context when accepted', () => {
     const settled = settleComposerDraft(draft, 'accepted')
 
     expect(settled).toEqual({
@@ -75,7 +60,7 @@ describe('settleComposerDraft', () => {
       images: [],
       notes: draft.notes,
       externalFiles: draft.externalFiles,
-      excludedCurrentPath: null,
+      omitCurrentNote: false,
     })
     expect(settled.notes).toBe(draft.notes)
     expect(settled.externalFiles).toBe(draft.externalFiles)

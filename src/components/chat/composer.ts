@@ -14,15 +14,7 @@ export type ComposerDraft<TImage, TNote, TExternalFile> = {
   images: TImage[]
   notes: TNote[]
   externalFiles: TExternalFile[]
-  excludedCurrentPath: string | null
-}
-
-export function isAutoAttachedCurrentNote(
-  enabled: boolean,
-  activePath: string | null,
-  candidatePath: string,
-): boolean {
-  return enabled && activePath === candidatePath
+  omitCurrentNote: boolean
 }
 
 export function buildComposerAttachments(
@@ -62,5 +54,5 @@ export function settleComposerDraft<TImage, TNote, TExternalFile>(
   result: SubmitResult,
 ): ComposerDraft<TImage, TNote, TExternalFile> {
   if (result !== 'accepted') return draft
-  return { ...draft, text: '', images: [], excludedCurrentPath: null }
+  return { ...draft, text: '', images: [], omitCurrentNote: false }
 }

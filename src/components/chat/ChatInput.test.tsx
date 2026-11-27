@@ -6,6 +6,7 @@ import type { SlashSkill } from '../../core/acp/userSkills'
 
 import ChatInput from './ChatInput'
 import { EditorSelectionInbox } from './editorSelection'
+import { visibleDraftText } from './skillReferences'
 
 const vaultFiles = [
   'Ideas/Shared.md',
@@ -177,16 +178,29 @@ describe('chat composer', () => {
   }
   const selectionChip = () =>
     host.querySelector('.yolo-acp-note-chip.is-selection')
-  const currentChip = () => host.querySelector('.yolo-acp-note-chip.is-current')
+  const selectionToggle = () =>
+    selectionChip()?.querySelector<HTMLButtonElement>(
+      '.yolo-acp-note-chip__toggle',
+    )
+  const currentChip = () =>
+    host.querySelector<HTMLButtonElement>(
+      '.yolo-acp-note-chip.is-current .yolo-acp-note-chip__toggle',
+    )
 
   it('captures once from an empty draft, preserves the exact snapshot, and never submits on open', async () => {
     await act(async () => changeDraft(''))
-    await act(async () => selectionInbox.offer({ snapshot, explicit: false }))
+    await act(async () => selectionInbox.offer({ snapshot, source: 'open' }))
     expect(textarea.value).toBe('')
     expect(textarea.selectionStart).toBe(0)
-    expect(selectionChip()?.textContent).toContain(
-      'Selected text · Unsaved.md · L2–3',
+    expect(selectionToggle()?.textContent).toBe('unsaved 末尾')
+    expect(selectionToggle()?.getAttribute('aria-label')).toBe(
+      'Editor/Unsaved.md\nL2–3',
     )
+    const labelId = selectionToggle()?.getAttribute('aria-labelledby')
+    expect(labelId && document.getElementById(labelId)?.textContent).toBe(
+      'Selected text: unsaved 末尾',
+    )
+    expect(selectionChip()?.querySelector('[title]')).toBeNull()
     expect(sendButton().disabled).toBe(true)
     await act(async () => pressEnter())
     expect(submit).not.toHaveBeenCalled()
@@ -196,7 +210,7 @@ describe('chat composer', () => {
       activeFile = vaultFiles[1]
       selectionInbox.offer({
         snapshot: { path: activeFile.path, text: 'later' },
-        explicit: true,
+        source: 'explicit',
       })
       changeDraft('Explain')
     })
@@ -206,9 +220,9 @@ describe('chat composer', () => {
     expect(selectionChip()).toBeNull()
     const next = { path: 'Editor/Another.md', text: 'fresh selection' }
     await act(async () =>
-      selectionInbox.offer({ snapshot: next, explicit: false }),
+      selectionInbox.offer({ snapshot: next, source: 'open' }),
     )
-    expect(selectionChip()?.textContent).toBe('Selected text · Another.md')
+    expect(selectionToggle()?.textContent).toBe('fresh selection')
     await act(async () => changeDraft('Next'))
     await act(async () => pressEnter())
     expect(submit).toHaveBeenLastCalledWith('Next', [], [], next)
@@ -217,7 +231,9 @@ describe('chat composer', () => {
   it('keeps the selection when a submission fails and is retried', async () => {
     submit.mockResolvedValueOnce('failed')
     await act(async () => changeDraft('Keep my draft'))
-    await act(async () => selectionInbox.offer({ snapshot, explicit: true }))
+    await act(async () =>
+      selectionInbox.offer({ snapshot, source: 'explicit' }),
+    )
     await act(async () => pressEnter())
     expect(textarea.value).toBe('Keep my draft')
     expect(selectionChip()).not.toBeNull()
@@ -227,22 +243,37 @@ describe('chat composer', () => {
     expect(textarea.value).toBe('')
   })
 
-  it('preserves draft and caret, and removing selection leaves the whole note and prevents recapture', async () => {
+  it('toggles selection independently and keeps the frozen excerpt without recapture', async () => {
+    submit.mockResolvedValueOnce('failed')
     activeFile = vaultFiles[0]
     settings.attachCurrentNote = true
     const literal = 'literal {selection}'
     await act(async () => changeDraft(literal, 3))
     textarea.setSelectionRange(3, 6)
-    await act(async () => selectionInbox.offer({ snapshot, explicit: false }))
+    await act(async () => selectionInbox.offer({ snapshot, source: 'open' }))
     expect(selectionChip()).toBeNull()
-    await act(async () => selectionInbox.offer({ snapshot, explicit: true }))
-    expect(currentChip()?.nextElementSibling).toBe(selectionChip())
+    await act(async () =>
+      selectionInbox.offer({ snapshot, source: 'composer' }),
+    )
+    expect(currentChip()?.parentElement?.nextElementSibling).toBe(
+      selectionChip(),
+    )
+    expect(selectionChip()?.querySelectorAll('button')).toHaveLength(1)
+    expect(
+      currentChip()?.parentElement?.querySelectorAll('button'),
+    ).toHaveLength(1)
     expect(textarea.value).toBe(literal)
     expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([3, 6])
-    await act(async () => selectionChip()?.querySelector('button')?.click())
-    await act(async () => selectionInbox.offer({ snapshot, explicit: true }))
-    expect(selectionChip()).toBeNull()
-    expect(currentChip()).not.toBeNull()
+    await act(async () => selectionToggle()?.click())
+    await act(async () =>
+      selectionInbox.offer({
+        snapshot: { path: 'Other.md', text: 'new text' },
+        source: 'composer',
+      }),
+    )
+    expect(selectionToggle()?.getAttribute('aria-pressed')).toBe('false')
+    expect(selectionToggle()?.textContent).toBe('unsaved 末尾')
+    expect(currentChip()?.getAttribute('aria-pressed')).toBe('true')
     expect(textarea.value).toBe(literal)
     expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([3, 6])
     await act(async () => pressEnter())
@@ -251,15 +282,25 @@ describe('chat composer', () => {
       [],
       [{ path: 'Ideas/Shared.md', name: 'Shared' }],
     )
+    await act(async () => selectionToggle()?.click())
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenLastCalledWith(
+      literal,
+      [],
+      [{ path: 'Ideas/Shared.md', name: 'Shared' }],
+      snapshot,
+    )
   })
 
   it('keeps selection when the whole note is removed or automatic attachment is disabled', async () => {
     activeFile = vaultFiles[0]
     settings.attachCurrentNote = true
     await act(async () => changeDraft('Use {selection} literally'))
-    await act(async () => selectionInbox.offer({ snapshot, explicit: true }))
-    await act(async () => currentChip()?.querySelector('button')?.click())
-    expect(currentChip()).toBeNull()
+    await act(async () =>
+      selectionInbox.offer({ snapshot, source: 'explicit' }),
+    )
+    await act(async () => currentChip()?.click())
+    expect(currentChip()?.getAttribute('aria-pressed')).toBe('false')
     expect(selectionChip()).not.toBeNull()
     settings.attachCurrentNote = false
     await act(async () => changeDraft('Use {selection} literally!'))
@@ -277,7 +318,7 @@ describe('chat composer', () => {
     activeFile = vaultFiles[0]
     settings.attachCurrentNote = true
     await act(async () => changeDraft(''))
-    await act(async () => selectionInbox.offer({ snapshot, explicit: false }))
+    await act(async () => selectionInbox.offer({ snapshot, source: 'open' }))
     await act(async () => {
       textarea.dispatchEvent(
         new CompositionEvent('compositionstart', { bubbles: true }),
@@ -379,10 +420,13 @@ describe('chat composer', () => {
     await act(async () => changeDraft('Compare @ideas/shared'))
     await act(async () => options()[0].click())
     const chips = () => Array.from(host.querySelectorAll('.yolo-acp-note-chip'))
-    expect(chips().map((chip) => chip.getAttribute('title'))).toEqual([
-      'Work/Shared.md',
-      'Ideas/Shared.md',
-    ])
+    expect(
+      chips().map((chip) =>
+        chip
+          .querySelector('.yolo-acp-note-chip__toggle')
+          ?.getAttribute('aria-label'),
+      ),
+    ).toEqual(['Work/Shared.md', 'Ideas/Shared.md'])
     await act(async () => chips()[0].querySelector('button')!.click())
     await act(async () => pressEnter())
     expect(submit).toHaveBeenCalledWith(
@@ -392,18 +436,50 @@ describe('chat composer', () => {
     )
   })
 
-  it('does not duplicate an automatically attached current note', async () => {
+  it('keeps explicit @ context independent of the reversible current note, without duplicating payload', async () => {
     activeFile = vaultFiles[0]
     settings.attachCurrentNote = true
+    submit.mockResolvedValueOnce('failed').mockResolvedValueOnce('failed')
     await act(async () => changeDraft('Review @ideas/shared'))
     await act(async () => pressEnter())
-    expect(host.querySelectorAll('.yolo-acp-note-chip')).toHaveLength(1)
+    expect(host.querySelectorAll('.yolo-acp-note-chip')).toHaveLength(2)
     await act(async () => pressEnter())
     expect(submit).toHaveBeenCalledWith(
       'Review',
       [],
       [{ path: 'Ideas/Shared.md', name: 'Shared' }],
     )
+    await act(async () => currentChip()?.click())
+    await act(async () => pressEnter())
+    expect(submit.mock.calls[1]).toEqual(submit.mock.calls[0])
+    expect(currentChip()?.getAttribute('aria-pressed')).toBe('false')
+
+    activeFile = vaultFiles[1]
+    await act(async () => changeDraft('Retry'))
+    expect(currentChip()?.getAttribute('aria-pressed')).toBe('false')
+    expect(currentChip()?.getAttribute('aria-label')).toContain(
+      'Work/Shared.md',
+    )
+    await act(async () => currentChip()?.click())
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenLastCalledWith(
+      'Retry',
+      [],
+      [
+        { path: 'Work/Shared.md', name: 'Shared' },
+        { path: 'Ideas/Shared.md', name: 'Shared' },
+      ],
+    )
+    await act(async () => currentChip()?.click())
+    await act(async () => changeDraft('Send muted'))
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenLastCalledWith(
+      'Send muted',
+      [],
+      [{ path: 'Ideas/Shared.md', name: 'Shared' }],
+    )
+    expect(currentChip()?.getAttribute('aria-pressed')).toBe('true')
+    expect(settings.attachCurrentNote).toBe(true)
   })
 
   it('mixes path-only and text mentions with a pasted image, deduping by path', async () => {
@@ -466,16 +542,94 @@ describe('chat composer', () => {
     await act(async () => changeDraft('  /compact'))
     expect(sendButton().disabled).toBe(true)
     expect(host.querySelector('[role="status"]')?.textContent).toContain(
-      'Remove path-only attachments',
+      'Disable or remove path-only attachments',
     )
     await act(async () => pressKey('Escape'))
     await act(async () => pressEnter())
     expect(submit).toHaveBeenCalledTimes(1)
+    const toggle = remove.parentElement?.querySelector<HTMLButtonElement>(
+      '.yolo-acp-note-chip__toggle',
+    )
+    await act(async () => toggle?.click())
+    expect(sendButton().disabled).toBe(false)
+    expect(host.querySelector('[role="status"]')).toBeNull()
+    submit.mockResolvedValueOnce('failed')
+    await act(async () => sendButton().click())
+    expect(submit).toHaveBeenLastCalledWith('/compact', [], [])
+    await act(async () => toggle?.click())
+    expect(sendButton().disabled).toBe(true)
     await act(async () => remove.click())
     expect(host.querySelector('.yolo-acp-note-chip')).toBeNull()
     expect(document.activeElement).toBe(textarea)
     await act(async () => sendButton().click())
     expect(submit).toHaveBeenLastCalledWith('/compact', [], [])
+  })
+
+  it('toggles removable vault, path-only and external chips without losing deduplication or sending', async () => {
+    const attachMentions = async () => {
+      for (const query of ['@work/data', '@work/spec']) {
+        await act(async () => changeDraft(`Review ${query}`))
+        await act(async () => pressEnter())
+      }
+    }
+    const addExternal = () => {
+      const input = host.querySelector<HTMLInputElement>('input[type="file"]')!
+      const file = new File(['synthetic'], 'outside.txt', {
+        type: 'text/plain',
+      })
+      Object.defineProperty(file, 'path', { value: 'C:/qa/outside.txt' })
+      Object.defineProperty(input, 'files', {
+        value: [file],
+        configurable: true,
+      })
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+    const toggles = () =>
+      Array.from(
+        host.querySelectorAll<HTMLButtonElement>('.yolo-acp-note-chip__toggle'),
+      )
+    await attachMentions()
+    await act(async () => addExternal())
+    expect(toggles()).toHaveLength(3)
+    await act(async () => toggles().forEach((button) => button.click()))
+    expect(
+      toggles().map((button) => button.getAttribute('aria-pressed')),
+    ).toEqual(['false', 'false', 'false'])
+    await attachMentions()
+    await act(async () => addExternal())
+    expect(toggles()).toHaveLength(3)
+    expect(
+      toggles().every(
+        (button) => button.getAttribute('aria-pressed') === 'false',
+      ),
+    ).toBe(true)
+    expect(submit).not.toHaveBeenCalled()
+    submit.mockResolvedValueOnce('failed').mockResolvedValueOnce('failed')
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenLastCalledWith('Review', [], [])
+
+    await act(async () => toggles().forEach((button) => button.click()))
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenLastCalledWith(
+      'Review',
+      [],
+      [
+        { path: 'Work/data.csv', name: 'data.csv' },
+        { path: 'C:/qa/outside.txt', name: 'outside.txt', absolute: true },
+        { kind: 'vault-path', path: 'Work/spec.pdf' },
+      ],
+    )
+    const dataChip = toggles()[0].parentElement!
+    const toggleListener = jest.fn()
+    toggles()[0].addEventListener('click', toggleListener)
+    await act(async () =>
+      dataChip
+        .querySelector<HTMLButtonElement>('.yolo-acp-note-chip__remove')
+        ?.click(),
+    )
+    expect(toggleListener).not.toHaveBeenCalled()
+    expect(dataChip.isConnected).toBe(false)
+    expect(toggles()).toHaveLength(2)
   })
 
   it('leaves Enter to the IME and does not send or select until composition ends', async () => {
@@ -528,16 +682,42 @@ describe('chat composer', () => {
     await act(async () => pressKey('ArrowDown'))
     expect(options()[1].getAttribute('aria-selected')).toBe('true')
     await act(async () => pressKey('Tab'))
-    expect(textarea.value).toBe('[skill:compact] ')
+    expect(visibleDraftText(textarea.value)).toBe('/compact ')
     expect(textarea.selectionStart).toBe(textarea.value.length)
     expect(host.querySelector('.yolo-acp-skill-mirror mark')?.textContent).toBe(
-      '[skill:compact]',
+      '/compact',
     )
     expect(submit).not.toHaveBeenCalled()
     await act(async () => pressEnter())
-    expect(submit).toHaveBeenCalledWith('[skill:compact]', [], [], undefined, [
-      'compact',
-    ])
+    expect(submit).toHaveBeenCalledWith(
+      '/compact',
+      [],
+      [],
+      undefined,
+      ['compact'],
+      true,
+    )
+  })
+
+  it('allows a chosen leading skill with path-only context, but does not mark another typed occurrence', async () => {
+    await act(async () => changeDraft('Question @work/spec'))
+    await act(async () => pressEnter())
+    await act(async () => changeDraft('/comp'))
+    await act(async () => options()[1].click())
+    await act(async () => changeDraft(`${textarea.value}/compact`))
+    await act(async () => pressKey('Escape'))
+    expect(host.querySelectorAll('.yolo-acp-skill-mirror mark')).toHaveLength(1)
+    expect(sendButton().disabled).toBe(false)
+    expect(submit).not.toHaveBeenCalled()
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenCalledWith(
+      '/compact /compact',
+      [],
+      [{ kind: 'vault-path', path: 'Work/spec.pdf' }],
+      undefined,
+      ['compact'],
+      true,
+    )
   })
 
   it('hides the previous catalog and ignores late results after a session switch', async () => {
@@ -576,13 +756,17 @@ describe('chat composer', () => {
   })
 
   it('keeps text and path-only mentions with an exact selection when adding or deleting an inline skill', async () => {
-    await act(async () => selectionInbox.offer({ snapshot, explicit: true }))
+    await act(async () =>
+      selectionInbox.offer({ snapshot, source: 'explicit' }),
+    )
     const original = 'first\nuse /review afterward'
     await act(async () => changeDraft(original, original.indexOf('view')))
     expect(host.querySelector('[aria-label="chat.slashCommands"]')).toBeNull()
     await act(async () => pressEnter())
-    const tokenEnd = 'first\nuse [skill:Review]'.length
-    expect(textarea.value).toBe('first\nuse [skill:Review] afterward')
+    const tokenEnd = textarea.value.indexOf(' afterward')
+    expect(visibleDraftText(textarea.value)).toBe(
+      'first\nuse /Review afterward',
+    )
     expect(textarea.selectionStart).toBe(tokenEnd)
     await act(async () => changeDraft(`${textarea.value} @data`))
     await act(async () => pressEnter())
@@ -592,7 +776,7 @@ describe('chat composer', () => {
     submit.mockResolvedValueOnce('failed')
     await act(async () => pressEnter())
     expect(submit).toHaveBeenCalledWith(
-      'first\nuse [skill:Review] afterward',
+      'first\nuse /Review afterward',
       [],
       [
         { path: 'Work/data.csv', name: 'data.csv' },
@@ -600,6 +784,7 @@ describe('chat composer', () => {
       ],
       snapshot,
       ['Review'],
+      false,
     )
     textarea.setSelectionRange(tokenEnd, tokenEnd)
     await act(async () => pressKey('Backspace'))
@@ -646,6 +831,6 @@ describe('chat composer', () => {
     )
     expect(options()).toHaveLength(1)
     await act(async () => options()[0].click())
-    expect(textarea.value).toBe('first\nuse [skill:Review] ')
+    expect(visibleDraftText(textarea.value)).toBe('first\nuse /Review ')
   })
 })

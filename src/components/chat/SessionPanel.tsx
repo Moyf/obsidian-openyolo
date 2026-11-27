@@ -20,7 +20,7 @@ import type {
 import { FrameBatcher } from './frameBatcher'
 import TodoPanel from './PlanView'
 import { buildPromptBlocks } from './promptBlocks'
-import { skillPrompt } from './skillReferences'
+import { skillPrompt, skillPromptText } from './skillReferences'
 import SubagentBrowser from './SubagentBrowser'
 import Timeline from './Timeline'
 
@@ -108,9 +108,10 @@ function SessionPanel({
       attachments: ComposerAttachment[],
       editorSelection?: EditorSelectionSnapshot,
       skillIds?: string[],
+      leadingSkill = false,
     ): Promise<SubmitResult> => {
       const blocks = buildPromptBlocks(
-        skillPrompt(text, skillIds ?? []),
+        skillPrompt(text, skillIds ?? [], leadingSkill),
         images,
         attachments,
         vaultBasePath(app),
@@ -119,10 +120,12 @@ function SessionPanel({
       if (!blocks) return 'failed'
       const result = await service.submit(tabId, text, blocks)
       if (result === 'accepted') {
-        void inputHistory.append(text).catch((error) => {
-          console.warn('[openyolo] failed to save input history', error)
-          new Notice(t('chat.inputHistorySaveFailed'))
-        })
+        void inputHistory
+          .append(skillPromptText(text, leadingSkill))
+          .catch((error) => {
+            console.warn('[openyolo] failed to save input history', error)
+            new Notice(t('chat.inputHistorySaveFailed'))
+          })
       }
       return result
     },

@@ -1,4 +1,11 @@
-import { skillPrompt, skillReferences, slashAtCaret } from './skillReferences'
+import {
+  skillPrompt,
+  skillReferences,
+  skillTag,
+  skillToken,
+  slashAtCaret,
+  visibleDraftText,
+} from './skillReferences'
 
 describe('inline slash token', () => {
   it('finds the word under the caret and consumes its suffix, not the draft suffix', () => {
@@ -38,14 +45,31 @@ describe('inline slash token', () => {
   })
 
   it('keeps only complete picked tokens, and requests exact IDs as ordinary prose', () => {
-    const text = '/review [skill:Review]\n[skill:review] [skill:Other]'
-    const refs = skillReferences(text, new Set(['Review', 'Other']))
+    const review = skillToken('Review', skillTag(0))
+    const other = skillToken('Other', skillTag(17))
+    const text = `/review ${review}\n${review.replace('Review', 'Other')} ${other}`
+    const picked = new Map([
+      ['Review', skillTag(0)],
+      ['Other', skillTag(17)],
+    ])
+    const refs = skillReferences(text, picked)
     expect(refs.map(({ id }) => id)).toEqual(['Review', 'Other'])
-    expect(text.slice(refs[1].start, refs[1].end)).toBe('[skill:Other]')
-    expect(skillPrompt(text, ['Review', 'Other', 'Review'])).toBe(
-      `${text}\n\nUse the OpenCode skill tool to load the referenced skill ID(s) exactly as written: "Review", "Other".`,
+    expect(text.slice(refs[1].start, refs[1].end)).toBe(other)
+    const visible = visibleDraftText(text)
+    expect(visible).toBe('/review /Review\n/Other /Other')
+    expect(skillReferences(visible, picked)).toEqual([])
+    expect(skillPrompt(visible, ['Review', 'Other', 'Review'])).toBe(
+      `${visible}\n\nUse the OpenCode skill tool to load the referenced skill ID(s) exactly as written: "Review", "Other".`,
     )
     expect(skillPrompt('/review', [])).toBe('/review')
-    expect(skillPrompt('[skill:Review]', ['Review'])).not.toMatch(/^\//)
+    expect(skillPrompt('/Review', ['Review'], true)).toMatch(
+      /^Skill reference: \/Review\n/u,
+    )
+  })
+
+  it('strips leaked or orphaned delimiters without changing emoji presentation', () => {
+    expect(
+      visibleDraftText(`\u2063⬇️ ${skillToken('Review', skillTag(0))}`),
+    ).toBe('⬇️ /Review')
   })
 })

@@ -16,6 +16,9 @@ export class FileSystemAdapter {
 }
 export const normalizePath = jest.fn((path: string) => path)
 export const requestUrl = jest.fn()
+export const setTooltip = jest.fn((el: HTMLElement, text: string) => {
+  el.setAttribute('aria-label', text)
+})
 export const htmlToMarkdown = jest.fn((html: string) => html)
 export class Component {
   load = jest.fn()

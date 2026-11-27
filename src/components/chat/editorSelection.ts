@@ -1,4 +1,22 @@
+/// <reference lib="es2022.intl" />
+
 import type { Editor, TFile } from 'obsidian'
+
+const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+export function selectionPreview(text: string): string {
+  // Iterate only the start of the excerpt and cap code units too: one
+  // grapheme can include a very long run of combining marks.
+  let count = 0
+  let end = 0
+  for (const { segment, index } of segmenter.segment(text)) {
+    if (count === 32 || index + segment.length > 256) break
+    end = index + segment.length
+    count++
+  }
+  const preview = text.slice(0, end).replace(/\s+/gu, ' ').trim()
+  return end < text.length || !preview ? `${preview}…` : preview
+}
 
 export type EditorSelectionSnapshot = Readonly<{
   path: string
@@ -27,7 +45,7 @@ export function captureEditorSelection(
 
 type Request = {
   snapshot: EditorSelectionSnapshot
-  explicit: boolean
+  source: 'open' | 'composer' | 'explicit'
 }
 
 /** One-shot delivery to this view, including its first React mount. */
