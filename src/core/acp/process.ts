@@ -2,6 +2,7 @@ import { access, constants } from 'node:fs/promises'
 import * as path from 'node:path'
 
 import { getShellEnv } from './env'
+import { userSkillRoots } from './userSkills'
 
 function firstNonEmpty(
   ...values: Array<string | undefined>
@@ -76,6 +77,7 @@ export type SpawnedProcess = {
   ) => void
   closeStdin: () => void
   kill: (signal?: NodeJS.Signals) => void
+  userSkillRoots?: (peer: { name: string; version: string } | null) => string[]
 }
 
 export async function spawnOpencodeAcp(params: {
@@ -139,5 +141,14 @@ export async function spawnOpencodeAcp(params: {
     kill: (signal = 'SIGTERM') => {
       child.kill(signal)
     },
+    userSkillRoots: (peer) =>
+      userSkillRoots({
+        platform: process.platform,
+        binary: params.binary,
+        cwd: params.cwd,
+        extraArgs: params.args,
+        peer,
+        env,
+      }),
   }
 }

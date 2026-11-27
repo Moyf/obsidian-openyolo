@@ -18,6 +18,7 @@ import ChatInput, { AttachedNote, InputImage } from './ChatInput'
 import type { SubmitResult } from './composer'
 import { FrameBatcher } from './frameBatcher'
 import TodoPanel from './PlanView'
+import { skillPrompt } from './skillReferences'
 import SubagentBrowser from './SubagentBrowser'
 import Timeline from './Timeline'
 
@@ -120,13 +121,21 @@ function SessionPanel({ tabId, viewedChild, onViewChild }: SessionPanelProps) {
     }
   }, [service, tabId])
 
+  const loadUserSkills = useCallback(() => service.listUserSkills(), [service])
+
   const handleSubmit = useCallback(
     async (
       text: string,
       images: InputImage[],
       notes: AttachedNote[],
+      skillIds?: string[],
     ): Promise<SubmitResult> => {
-      const blocks = buildPromptBlocks(text, images, notes, vaultBasePath(app))
+      const blocks = buildPromptBlocks(
+        skillPrompt(text, skillIds ?? []),
+        images,
+        notes,
+        vaultBasePath(app),
+      )
       const result = await service.submit(tabId, text, blocks)
       if (result === 'accepted') {
         void inputHistory.append(text).catch((error) => {
@@ -219,6 +228,7 @@ function SessionPanel({ tabId, viewedChild, onViewChild }: SessionPanelProps) {
             running={running}
             disabled={state.status === 'loading'}
             commands={state.commands}
+            loadUserSkills={loadUserSkills}
             mode={state.mode}
             configOptions={state.configOptions}
             onModeChange={handleModeChange}

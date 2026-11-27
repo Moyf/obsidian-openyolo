@@ -18,6 +18,7 @@ import { resolveOpencodeBinary, spawnOpencodeAcp } from './process'
 import type { SpawnedProcess } from './process'
 import { nodeReadableToWeb, nodeWritableToWeb } from './streams'
 import { cancelTimeout, scheduleTimeout } from './timers'
+import { type UserSkill, discoverUserSkills } from './userSkills'
 
 const STARTUP_TIMEOUT_MS = 30_000
 const PROCESS_EXIT_GRACE_MS = 2_000
@@ -64,6 +65,7 @@ export type AcpClientPort = {
   readonly isConnected: boolean
   connect(hooks: AcpClientHooks): Promise<void>
   agent(): AcpAgentPort
+  listUserSkills?(): Promise<UserSkill[]>
   dispose(reason?: unknown): Promise<void>
 }
 
@@ -158,6 +160,13 @@ export class AcpClient implements AcpClientPort {
 
   get agentCapabilities(): AgentCapabilities {
     return this.agentCapabilitiesValue
+  }
+
+  async listUserSkills(): Promise<UserSkill[]> {
+    if (!this.isConnected) return []
+    return discoverUserSkills(
+      this.child?.userSkillRoots?.(this.agentInfo) ?? [],
+    )
   }
 
   get isConnected(): boolean {

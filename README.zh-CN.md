@@ -36,6 +36,14 @@ Obsidian / OpenYOLO ←→ ACP ←→ opencode ←→ AI 模型
 
 如果提示找不到 opencode，可以在插件设置中填写它的可执行文件路径。
 
+### 在草稿中引用技能
+
+连接 Windows 原生 OpenCode V2 后，在草稿开头或空白字符后输入 `/`，再输入技能 ID 的一部分。用 **↑/↓** 选择，按 **Enter** 或 **Tab** 在光标处插入高亮的 `[skill:ID]` 引用。按 **Esc** 关闭列表；在引用处按 **Backspace** 或使用撤销可移除引用。选择不会自动发送。草稿开头的「命令」和「技能」分组展示，即使两者同名。
+
+列表按 [OpenCode 优先级](https://opencode.ai/docs/skills#precedence) 限量读取用户技能的元数据：`.claude/skills`、`.agents/skills`，再到 OpenCode 用户配置下的 `skill` 和 `skills`。支持普通文件、直接指向本地清单文件的链接，以及指向包含普通 `SKILL.md` 文件的本地技能目录的 junction 或符号链接。不扫描链接形式的根目录或分组、网络共享、项目或笔记库目录，也不扫描额外配置的技能源。列表支持最长 128 个字母、组合标记、数字、点、下划线或连字符组成的 ID，以及未添加额外 ACP 参数的标准 Windows 原生 `opencode` / `opencode2` 启动方式。
+
+发送时，OpenYOLO 通过普通文本提示词请求 OpenCode 按准确的 ID 加载技能，不发送技能正文，也不绕过 OpenCode 的权限。草稿开头的命令遵循 OpenCode 原有规则；`/compact` 等命令可能忽略参数。
+
 ## 访问权限
 
 OpenYOLO 以笔记库为工作目录启动本地 opencode。该进程以你的操作系统账户权限运行，使用你在 opencode 中配置的工具权限和模型供应商，并接收你提交的提示词及随附内容。

@@ -23,6 +23,9 @@ export type TranslationKeys = {
     attachFile: string
     attach: string
     removeAttachment: string
+    slashSuggestions: string
+    slashCommands: string
+    slashSkills: string
     attachedImage: string
     attachedAudio: string
     contentTruncated: string

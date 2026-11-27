@@ -23,16 +23,22 @@ jest.mock('./selects', () => ({
 }))
 jest.mock('./useActiveFile', () => ({ useActiveFile: () => null }))
 
-describe('sending with pending image attachments', () => {
+describe('chat composer', () => {
   let host: HTMLDivElement
   let root: Root
   let textarea: HTMLTextAreaElement
   let readers: FileReader[]
-  const submit = jest.fn(async () => 'accepted' as const)
+  const loadUserSkills = jest.fn(async () => [
+    { id: 'compact', name: 'Synthetic compact skill' },
+    { id: 'Review', name: 'Synthetic review skill' },
+  ])
+  const submit = jest.fn<Promise<'accepted' | 'failed'>, unknown[]>(
+    async () => 'accepted',
+  )
 
   beforeEach(async () => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
-    Object.defineProperty(HTMLTextAreaElement.prototype, 'setCssProps', {
+    Object.defineProperty(HTMLElement.prototype, 'setCssProps', {
       configurable: true,
       value: jest.fn(),
     })
@@ -61,7 +67,8 @@ describe('sending with pending image attachments', () => {
         <ChatInput
           running={false}
           disabled={false}
-          commands={[]}
+          commands={[{ name: 'compact', description: 'Compact the session' }]}
+          loadUserSkills={loadUserSkills}
           mode={null}
           configOptions={[]}
           onModeChange={jest.fn()}
@@ -72,13 +79,7 @@ describe('sending with pending image attachments', () => {
       )
     })
     textarea = host.querySelector('textarea')!
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(
-        HTMLTextAreaElement.prototype,
-        'value',
-      )!.set!.call(textarea, 'Test image attachment')
-      textarea.dispatchEvent(new Event('input', { bubbles: true }))
-    })
+    await act(async () => changeDraft('Test image attachment'))
   })
 
   afterEach(async () => {
@@ -89,6 +90,29 @@ describe('sending with pending image attachments', () => {
 
   const sendButton = () =>
     host.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!
+
+  const options = () =>
+    Array.from(host.querySelectorAll<HTMLButtonElement>('[role="option"]'))
+
+  function changeDraft(value: string, caret = value.length) {
+    Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      'value',
+    )!.set!.call(textarea, value)
+    textarea.setSelectionRange(caret, caret)
+    textarea.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+
+  function pressKey(key: string, init?: KeyboardEventInit) {
+    textarea.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key,
+        bubbles: true,
+        cancelable: true,
+        ...init,
+      }),
+    )
+  }
 
   function pasteImages(...names: string[]) {
     const event = new Event('paste', { bubbles: true, cancelable: true })
@@ -108,9 +132,7 @@ describe('sending with pending image attachments', () => {
   }
 
   function pressEnter() {
-    textarea.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
-    )
+    pressKey('Enter')
   }
 
   it('waits for every queued image before allowing either submission path', async () => {
@@ -153,5 +175,81 @@ describe('sending with pending image attachments', () => {
       'Could not read the selected image.',
     )
     expect(submit).not.toHaveBeenCalled()
+  })
+
+  it('groups same-name entries at the head and inserts a skill without running a command', async () => {
+    await act(async () => changeDraft('/comp'))
+    expect(
+      [...host.querySelectorAll('[role="group"]')].map((group) =>
+        group.getAttribute('aria-label'),
+      ),
+    ).toEqual(['chat.slashCommands', 'chat.slashSkills'])
+    await act(async () => pressKey('ArrowDown'))
+    expect(options()[1].getAttribute('aria-selected')).toBe('true')
+    await act(async () => pressKey('Tab'))
+    expect(textarea.value).toBe('[skill:compact] ')
+    expect(textarea.selectionStart).toBe(textarea.value.length)
+    expect(host.querySelector('.yolo-acp-skill-mirror mark')?.textContent).toBe(
+      '[skill:compact]',
+    )
+    expect(submit).not.toHaveBeenCalled()
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenCalledWith('[skill:compact]', [], [], ['compact'])
+  })
+
+  it('preserves a multiline draft and deletes exactly the selected skill reference', async () => {
+    const original = 'first\nuse /review afterward'
+    await act(async () => changeDraft(original, original.indexOf('view')))
+    expect(host.querySelector('[aria-label="chat.slashCommands"]')).toBeNull()
+    await act(async () => pressEnter())
+    const tokenEnd = 'first\nuse [skill:Review]'.length
+    expect(textarea.value).toBe('first\nuse [skill:Review] afterward')
+    expect(textarea.selectionStart).toBe(tokenEnd)
+    submit.mockResolvedValueOnce('failed')
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenCalledWith(
+      'first\nuse [skill:Review] afterward',
+      [],
+      [],
+      ['Review'],
+    )
+    textarea.setSelectionRange(tokenEnd, tokenEnd)
+    await act(async () => pressKey('Backspace'))
+    expect(textarea.value).toBe('first\nuse  afterward')
+    expect(host.querySelector('mark')).toBeNull()
+    expect(textarea.selectionStart).toBe('first\nuse '.length)
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenLastCalledWith('first\nuse  afterward', [], [])
+  })
+
+  it('cancels without mutation, reopens at the moved caret, and leaves composition keys alone', async () => {
+    await act(async () => changeDraft('first\nuse /review later'))
+    expect(options()).toHaveLength(0)
+    await act(async () => {
+      const caret = textarea.value.indexOf(' later')
+      textarea.setSelectionRange(caret, caret)
+      textarea.click()
+    })
+    expect(options()).toHaveLength(1)
+    await act(async () => pressKey('Escape'))
+    expect(options()).toHaveLength(0)
+    expect(textarea.value).toBe('first\nuse /review later')
+    await act(async () => {
+      changeDraft('first\nuse /re')
+      textarea.dispatchEvent(
+        new CompositionEvent('compositionstart', { bubbles: true }),
+      )
+      pressEnter()
+    })
+    expect(options()).toHaveLength(0)
+    expect(submit).not.toHaveBeenCalled()
+    await act(async () =>
+      textarea.dispatchEvent(
+        new CompositionEvent('compositionend', { bubbles: true }),
+      ),
+    )
+    expect(options()).toHaveLength(1)
+    await act(async () => options()[0].click())
+    expect(textarea.value).toBe('first\nuse [skill:Review] ')
   })
 })

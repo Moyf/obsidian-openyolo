@@ -36,6 +36,14 @@ Install [opencode](https://opencode.ai) and run `opencode auth login` to configu
 
 If OpenYOLO cannot find opencode, set its executable path in the plugin settings.
 
+### Reference a skill in a draft
+
+With native Windows OpenCode V2 connected, type `/` at the start of the draft or after whitespace, then type part of a skill ID. Use **↑/↓** and **Enter** or **Tab** to insert a highlighted `[skill:ID]` reference at the caret. **Esc** closes the picker; **Backspace** at the reference or **Undo** removes it. Choosing a result does not send anything. At the draft head, **Commands** and **Skills** are separate, even if both contain the same name.
+
+The picker reads bounded metadata from the user skill directories, in [OpenCode order](https://opencode.ai/docs/skills#precedence): `.claude/skills`, `.agents/skills`, then the OpenCode user config's `skill` and `skills` directories. It supports ordinary files, direct local manifest links, and per-skill junctions or symlinks to a local directory with a regular `SKILL.md`. It does not scan linked roots or groups, remote shares, project/vault locations, or extra configured catalogs. The picker supports IDs up to 128 letters, marks, digits, dots, underscores, or hyphens, and standard native `opencode`/`opencode2` Windows launches with no extra ACP arguments.
+
+On send, OpenYOLO asks OpenCode to load the exact selected IDs through the normal text prompt. The plugin does not send skill contents or bypass OpenCode permissions. Genuine leading commands still follow OpenCode's rules; commands such as `/compact` may ignore their arguments.
+
 ## Access and permissions
 
 OpenYOLO starts the local opencode executable with the vault as its working directory. The process runs with your OS account permissions and applies your opencode tool and model-provider settings. It receives your prompts and attached content.

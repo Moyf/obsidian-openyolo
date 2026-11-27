@@ -3,10 +3,11 @@ import type {
   SessionConfigOption,
 } from '@agentclientprotocol/sdk/unstable'
 import { ArrowUp, FileText, Paperclip, Save, Square, X } from 'lucide-react'
-import { TFile } from 'obsidian'
+import type { TFile } from 'obsidian'
 import {
   KeyboardEvent,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -16,6 +17,7 @@ import {
 import { useInputHistory } from '../../contexts/input-history-context'
 import { useLanguage } from '../../contexts/language-context'
 import { useSettings } from '../../contexts/settings-context'
+import type { UserSkill } from '../../core/acp/userSkills'
 import type { SessionModeState } from '../../types/chat'
 
 import {
@@ -41,6 +43,13 @@ import {
   ModeSelect,
   findConfigOption,
 } from './selects'
+import {
+  replaceDraftRange,
+  skillReferences,
+  skillToken,
+  slashAtCaret,
+} from './skillReferences'
+import { type SlashCandidate, SlashPicker } from './SlashPicker'
 import { useActiveFile } from './useActiveFile'
 
 export type InputImage = {
@@ -56,6 +65,7 @@ type ChatInputProps = {
   running: boolean
   disabled: boolean
   commands: AvailableCommand[]
+  loadUserSkills?: () => Promise<UserSkill[]>
   mode: SessionModeState | null
   configOptions: SessionConfigOption[]
   onModeChange: (modeId: string) => void
@@ -64,6 +74,7 @@ type ChatInputProps = {
     text: string,
     images: InputImage[],
     notes: AttachedNote[],
+    skillIds?: string[],
   ) => Promise<SubmitResult>
   onCancel: () => void
   savingToNote?: boolean
@@ -149,6 +160,15 @@ function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError'
 }
 
+function isImeKey(event: {
+  isComposing: boolean
+  key: string
+  keyCode: number
+}): boolean {
+  // Some IMEs report the candidate-confirming key as 229, even after isComposing clears.
+  return event.isComposing || event.key === 'Process' || event.keyCode === 229
+}
+
 const TEXT_FILE_EXT =
   /\.(md|markdown|txt|text|json|jsonc|csv|tsv|log|ya?ml|xml|toml|ini)$/i
 
@@ -181,6 +201,7 @@ function ChatInput({
   running,
   disabled,
   commands,
+  loadUserSkills,
   mode,
   configOptions,
   onModeChange,
@@ -203,8 +224,20 @@ function ChatInput({
   const [submitting, setSubmitting] = useState(false)
   const [readingImages, setReadingImages] = useState(false)
   const [attachmentError, setAttachmentError] = useState<string | null>(null)
-  const [commandIndex, setCommandIndex] = useState(0)
+  const [slash, setSlash] = useState<ReturnType<typeof slashAtCaret>>(null)
+  const [slashIndex, setSlashIndex] = useState(0)
+  const [skills, setSkills] = useState<UserSkill[]>([])
+  const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set())
+  const slashObservation = useRef<{
+    text: string
+    start: number
+    end: number
+  } | null>(null)
+  const editingReference = useRef(false)
+  const slashId = useId()
+  const composingRef = useRef(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const mirrorRef = useRef<HTMLDivElement>(null)
   const historyNavigation = useRef(new InputHistoryNavigation())
   const historyCaretRef = useRef<number | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -218,7 +251,23 @@ function ChatInput({
   const editText = (value: string) => {
     historyNavigation.current.reset()
     historyCaretRef.current = null
+    setSlash(null)
     setText(value)
+  }
+
+  const updateSlash = (textarea: HTMLTextAreaElement, force = false) => {
+    const { value, selectionStart: start, selectionEnd: end } = textarea
+    const last = slashObservation.current
+    if (
+      !force &&
+      last?.text === value &&
+      last.start === start &&
+      last.end === end
+    )
+      return
+    slashObservation.current = { text: value, start, end }
+    setSlash(slashAtCaret(value, start, end))
+    setSlashIndex(0)
   }
 
   useLayoutEffect(() => {
@@ -382,25 +431,120 @@ function ChatInput({
     )
   }
 
-  const commandQuery = useMemo(() => {
-    if (!text.startsWith('/')) return null
-    const firstLine = text.split('\n')[0]
-    if (firstLine.includes(' ')) return null
-    return firstLine.slice(1).toLowerCase()
-  }, [text])
-
-  const matchedCommands = useMemo(() => {
-    if (commandQuery === null) return []
-    return commands
-      .filter((command) => command.name.toLowerCase().includes(commandQuery))
+  const slashEditing = Boolean(slash && !disabled && !submitting)
+  const slashItems = useMemo<SlashCandidate[]>(() => {
+    if (!slash || !slashEditing) return []
+    const { start, query } = slash
+    const matched =
+      start === 0
+        ? commands
+            .filter(({ name }) => name.toLowerCase().includes(query))
+            .slice(0, 8)
+        : []
+    const matchingSkills = skills
+      .filter(({ id, name, description }) =>
+        [id, name, description].some((value) =>
+          value?.toLowerCase().includes(query),
+        ),
+      )
+      .sort(
+        (a, b) =>
+          Number(b.id.toLowerCase().startsWith(query)) -
+          Number(a.id.toLowerCase().startsWith(query)),
+      )
       .slice(0, 8)
-  }, [commands, commandQuery])
+    return [
+      ...matched.map((item) => ({ kind: 'command' as const, item })),
+      ...matchingSkills.map((item) => ({ kind: 'skill' as const, item })),
+    ]
+  }, [slash, slashEditing, commands, skills])
 
   useEffect(() => {
-    setCommandIndex(0)
-  }, [commandQuery])
+    if (!slashEditing || !loadUserSkills) return
+    let current = true
+    void loadUserSkills().then(
+      (list) => {
+        if (current) setSkills(list)
+      },
+      () => {
+        if (current) setSkills([])
+      },
+    )
+    return () => {
+      current = false
+    }
+  }, [slashEditing, loadUserSkills])
 
-  useEffect(() => {
+  const references = useMemo(
+    () => skillReferences(text, picked),
+    [text, picked],
+  )
+  const syncMirror = (textarea: HTMLTextAreaElement) => {
+    const mirror = mirrorRef.current
+    if (!mirror) return
+    mirror.setCssProps({
+      '--yolo-skill-mirror-width': `${textarea.clientWidth}px`,
+      '--yolo-skill-mirror-height': `${textarea.clientHeight}px`,
+    })
+    mirror.scrollTop = textarea.scrollTop
+    mirror.scrollLeft = textarea.scrollLeft
+  }
+
+  const showMirror = references.length > 0
+  useLayoutEffect(() => {
+    const textarea = textareaRef.current
+    const Observer = textarea?.ownerDocument.defaultView?.ResizeObserver
+    if (!showMirror || !textarea || !Observer) return
+    const observer = new Observer(() => syncMirror(textarea))
+    observer.observe(textarea)
+    return () => observer.disconnect()
+  }, [showMirror])
+
+  const replaceSlashRange = (
+    textarea: HTMLTextAreaElement,
+    start: number,
+    end: number,
+    value: string,
+  ) => {
+    editingReference.current = true
+    try {
+      const next = replaceDraftRange(textarea, start, end, value)
+      editText(next)
+      slashObservation.current = {
+        text: next,
+        start: textarea.selectionStart,
+        end: textarea.selectionEnd,
+      }
+    } finally {
+      editingReference.current = false
+    }
+  }
+
+  const pickSlash = (candidate: SlashCandidate) => {
+    const textarea = textareaRef.current
+    if (!textarea || !slash || !slashEditing || composingRef.current) return
+    const live = slashAtCaret(
+      textarea.value,
+      textarea.selectionStart,
+      textarea.selectionEnd,
+    )
+    if (
+      !live ||
+      live.start !== slash.start ||
+      live.end !== slash.end ||
+      live.query !== slash.query
+    )
+      return
+    const skill = candidate.kind === 'skill'
+    const token = skill
+      ? skillToken(candidate.item.id)
+      : `/${candidate.item.name}`
+    const spacing = live.end === textarea.value.length ? ' ' : ''
+    replaceSlashRange(textarea, live.start, live.end, token + spacing)
+    if (skill) setPicked((ids) => new Set([...ids, candidate.item.id]))
+  }
+
+  useLayoutEffect(() => {
     const textarea = textareaRef.current
     if (!textarea) return
     // Reset the previous measured height before measuring the new content.
@@ -408,6 +552,7 @@ function ChatInput({
     textarea.setCssProps({
       '--yolo-composer-height': `${Math.min(textarea.scrollHeight, 160)}px`,
     })
+    syncMirror(textarea)
   }, [text])
 
   const doSubmit = async () => {
@@ -415,6 +560,7 @@ function ChatInput({
     if (
       running ||
       disabled ||
+      composingRef.current ||
       submittingRef.current ||
       pendingImageReadsRef.current.size > 0 ||
       !hasComposerText(trimmed)
@@ -424,6 +570,7 @@ function ChatInput({
 
     submittingRef.current = true
     setSubmitting(true)
+    setSlash(null)
     const draft = {
       text,
       images: imagesRef.current,
@@ -432,10 +579,18 @@ function ChatInput({
       excludedCurrentPath,
     }
     try {
-      const result = await onSubmit(trimmed, draft.images, attachedNotes)
+      const result = references.length
+        ? await onSubmit(
+            trimmed,
+            draft.images,
+            attachedNotes,
+            references.map(({ id }) => id),
+          )
+        : await onSubmit(trimmed, draft.images, attachedNotes)
       if (!mountedRef.current) return
       const settled = settleComposerDraft(draft, result)
       if (settled !== draft) {
+        setPicked(new Set())
         historyNavigation.current.reset()
         for (const image of draft.images) {
           releaseImageUsage(image)
@@ -458,30 +613,54 @@ function ChatInput({
   }
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing) return
-    if (matchedCommands.length > 0) {
-      if (event.key === 'ArrowDown') {
+    if (composingRef.current || isImeKey(event.nativeEvent)) return
+    const textarea = event.currentTarget
+    if (slashItems.length > 0) {
+      if (event.key === 'Escape') {
         event.preventDefault()
-        setCommandIndex((index) =>
-          Math.min(index + 1, matchedCommands.length - 1),
+        event.stopPropagation()
+        setSlash(null)
+        return
+      }
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault()
+        const direction = event.key === 'ArrowDown' ? 1 : -1
+        setSlashIndex((index) =>
+          Math.max(0, Math.min(index + direction, slashItems.length - 1)),
         )
         return
       }
-      if (event.key === 'ArrowUp') {
+      if (
+        !event.shiftKey &&
+        (event.key === 'Tab' || event.key === 'Enter') &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey
+      ) {
         event.preventDefault()
-        setCommandIndex((index) => Math.max(index - 1, 0))
-        return
-      }
-      if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
-        event.preventDefault()
-        const command = matchedCommands[commandIndex]
-        if (command) {
-          editText(`/${command.name} `)
-        }
+        const item = slashItems[slashIndex]
+        if (item) pickSlash(item)
         return
       }
     }
-    const textarea = event.currentTarget
+    if (
+      textarea.selectionStart === textarea.selectionEnd &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      const caret = textarea.selectionStart
+      const removing = references.find(
+        ({ start, end }) =>
+          (event.key === 'Backspace' && caret > start && caret <= end) ||
+          (event.key === 'Delete' && caret >= start && caret < end),
+      )
+      if (removing) {
+        event.preventDefault()
+        replaceSlashRange(textarea, removing.start, removing.end, '')
+        return
+      }
+    }
     const direction = historyDirectionForKey({
       key: event.key,
       ctrlKey: event.ctrlKey,
@@ -505,6 +684,7 @@ function ChatInput({
         } else {
           historyCaretRef.current = caret
           setText(recalled)
+          setSlash(null)
         }
         return
       }
@@ -564,37 +744,13 @@ function ChatInput({
 
   return (
     <div className="yolo-chat-input-wrapper">
-      {matchedCommands.length > 0 ? (
-        <div className="yolo-popover-surface yolo-popover-surface--default yolo-acp-command-popup">
-          <div className="yolo-model-select-list" role="menu">
-            {matchedCommands.map((command, index) => (
-              <button
-                key={command.name}
-                type="button"
-                role="menuitem"
-                className={`yolo-popover-item yolo-acp-command-item${
-                  index === commandIndex ? ' is-active' : ''
-                }`}
-                onMouseDown={(event) => {
-                  event.preventDefault()
-                  editText(`/${command.name} `)
-                  textareaRef.current?.focus()
-                }}
-              >
-                <span className="yolo-acp-command-item__content">
-                  <span className="yolo-acp-command-item__label">
-                    /{command.name}
-                  </span>
-                  {command.description ? (
-                    <span className="yolo-acp-command-desc">
-                      {command.description}
-                    </span>
-                  ) : null}
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
+      {slashItems.length > 0 ? (
+        <SlashPicker
+          id={slashId}
+          items={slashItems}
+          active={slashIndex}
+          onPick={pickSlash}
+        />
       ) : null}
       <div className="yolo-chat-user-input-container">
         <div className="yolo-chat-user-input-wrapper">
@@ -701,17 +857,72 @@ function ChatInput({
             </div>
           ) : null}
           <div className="yolo-chat-user-input-editor">
+            {references.length > 0 && (
+              <div
+                className="yolo-acp-skill-mirror"
+                aria-hidden="true"
+                ref={mirrorRef}
+              >
+                {references.map(({ start, end }, index) => (
+                  <span key={start}>
+                    {text.slice(references[index - 1]?.end ?? 0, start)}
+                    <mark>{text.slice(start, end)}</mark>
+                  </span>
+                ))}
+                {text.slice(references[references.length - 1].end)}
+                {text.endsWith('\n') ? '\u200b' : null}
+              </div>
+            )}
             <textarea
               ref={textareaRef}
               className="yolo-acp-textarea"
               placeholder={t('chat.inputPlaceholder', 'Ask anything…')}
               aria-label={t('chat.inputPlaceholder', 'Ask anything…')}
-              aria-haspopup={matchedCommands.length > 0 ? 'menu' : undefined}
-              aria-expanded={matchedCommands.length > 0}
+              aria-haspopup={slashItems.length ? 'listbox' : undefined}
+              aria-expanded={slashItems.length > 0}
+              aria-controls={slashItems.length ? slashId : undefined}
+              aria-activedescendant={
+                slashItems[slashIndex] ? `${slashId}-${slashIndex}` : undefined
+              }
               value={text}
               rows={1}
               disabled={disabled || submitting}
-              onChange={(event) => editText(event.target.value)}
+              onChange={(event) => {
+                editText(event.target.value)
+                if (!composingRef.current && !editingReference.current) {
+                  const inputType = (event.nativeEvent as InputEvent).inputType
+                  if (
+                    inputType === 'historyUndo' ||
+                    inputType === 'historyRedo'
+                  ) {
+                    slashObservation.current = {
+                      text: event.target.value,
+                      start: event.target.selectionStart,
+                      end: event.target.selectionEnd,
+                    }
+                  } else updateSlash(event.target, true)
+                }
+              }}
+              onSelect={(event) => {
+                if (!composingRef.current && !editingReference.current)
+                  updateSlash(event.currentTarget)
+              }}
+              onClick={(event) => {
+                if (!composingRef.current) updateSlash(event.currentTarget)
+              }}
+              onScroll={(event) => syncMirror(event.currentTarget)}
+              onBlur={() => {
+                setSlash(null)
+                slashObservation.current = null
+              }}
+              onCompositionStart={() => {
+                composingRef.current = true
+                setSlash(null)
+              }}
+              onCompositionEnd={(event) => {
+                composingRef.current = false
+                updateSlash(event.currentTarget, true)
+              }}
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
             />
