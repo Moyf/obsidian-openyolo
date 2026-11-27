@@ -264,6 +264,56 @@ describe('chat composer', () => {
     )
   })
 
+  it('groups only available auto context before attachments and keeps exclusion distinct from a pending submission', async () => {
+    settings.attachCurrentNote = true
+    activeFile = vaultFiles[0]
+    await act(async () => render())
+    const group = () => host.querySelector('.yolo-acp-auto-context')
+    const current = currentChip()?.parentElement
+    expect([...group()!.children]).toEqual([current])
+
+    await act(async () => selectionSource.update(snapshot))
+    expect([...group()!.children]).toEqual([current, selectionChip()])
+
+    await act(async () => changeDraft('Review @work/data'))
+    await act(async () => pressEnter())
+    const attachment = group()?.nextElementSibling
+    expect(
+      attachment?.querySelector('.yolo-acp-note-chip__name')?.textContent,
+    ).toBe('data.csv')
+
+    activeFile = null
+    await act(async () => render())
+    expect([...group()!.children]).toEqual([selectionChip()])
+    expect(group()?.nextElementSibling).toBe(attachment)
+    await act(async () => selectionToggle()?.click())
+    expect(selectionChip()?.getAttribute('data-included')).toBe('false')
+
+    let complete!: (result: 'failed') => void
+    submit.mockReturnValueOnce(new Promise((resolve) => (complete = resolve)))
+    await act(async () => pressEnter())
+    expect(selectionToggle()?.disabled).toBe(true)
+    expect(selectionToggle()?.getAttribute('aria-pressed')).toBe('false')
+    expect(attachment?.getAttribute('data-included')).toBe('true')
+    const toggle = attachment?.querySelector<HTMLButtonElement>(
+      '.yolo-acp-note-chip__toggle',
+    )
+    expect(toggle?.disabled).toBe(true)
+    expect(toggle?.getAttribute('aria-pressed')).toBe('true')
+    expect(submit).toHaveBeenCalledWith(
+      'Review',
+      [],
+      [{ path: 'Work/data.csv', name: 'data.csv' }],
+    )
+    await act(async () => complete('failed'))
+
+    await act(async () => selectionSource.update(null))
+    expect(group()).toBeNull()
+    expect(attachment).toBe(
+      host.querySelector('.yolo-chat-user-input-files')?.firstElementChild,
+    )
+  })
+
   it('keeps the selection toggle off across reselection and explicit clear independently of the whole note', async () => {
     submit.mockResolvedValueOnce('failed')
     activeFile = vaultFiles[0]
@@ -571,7 +621,23 @@ describe('chat composer', () => {
     expect(textarea.value).toBe('Review @work/photo')
     await act(async () => changeDraft('Review @photo'))
     await act(async () => pressEnter())
-    expect(host.querySelectorAll('.yolo-acp-path-only-label')).toHaveLength(2)
+    const pathIcons = host.querySelectorAll('.yolo-acp-note-chip__path-icon')
+    expect(pathIcons).toHaveLength(2)
+    for (const icon of pathIcons) {
+      expect(icon.getAttribute('aria-hidden')).toBe('true')
+      const button = icon.closest('button')!
+      expect(button.textContent).not.toContain('Path only')
+      expect(
+        button.getAttribute('aria-description') ??
+          button.getAttribute('aria-label'),
+      ).toContain('Path only')
+      const labelId = button.getAttribute('aria-labelledby')
+      expect(
+        labelId && document.getElementById(labelId)?.textContent,
+      ).toContain('Path only')
+      expect(button.hasAttribute('title')).toBe(false)
+      expect(button.querySelector('[title], title')).toBeNull()
+    }
     expect(readers).toHaveLength(0)
 
     await act(async () => pasteImages('clipboard.png'))
@@ -588,7 +654,9 @@ describe('chat composer', () => {
       ],
     )
     expect(textarea.value).toBe('')
-    expect(host.querySelectorAll('.yolo-acp-path-only-label')).toHaveLength(2)
+    expect(
+      host.querySelectorAll('.yolo-acp-note-chip__path-icon'),
+    ).toHaveLength(2)
   })
 
   it('keeps the path-only draft on failure and prevents mixing it with a slash command', async () => {

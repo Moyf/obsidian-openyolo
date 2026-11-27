@@ -49,7 +49,7 @@ export function AttachmentChip({
           aria-label={removal.label}
           onClick={removal.onClick}
         >
-          <X size={12} />
+          <X size={12} aria-hidden="true" />
         </button>
       ) : null}
       <button

@@ -604,6 +604,19 @@ button.yolo-chat-user-input-submit-button-circle.is-stop {
 
 /* 输入区附加笔记 chips（VSCode 风格：X 在左、紧凑单行） */
 
+.yolo-acp-auto-context {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, max-content);
+  gap: inherit;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.yolo-acp-auto-context > .yolo-acp-note-chip {
+  min-width: 0;
+}
+
 .yolo-acp-note-chip {
   display: inline-flex;
   align-items: center;
@@ -646,8 +659,7 @@ button.yolo-acp-note-chip__toggle {
   cursor: pointer;
 }
 
-button.yolo-acp-note-chip__toggle:focus-visible,
-button.yolo-acp-note-chip__remove:focus-visible {
+button.yolo-acp-note-chip__toggle:focus-visible {
   outline: 2px solid var(--interactive-accent);
   outline-offset: 2px;
 }
@@ -657,21 +669,39 @@ button.yolo-acp-note-chip__remove:focus-visible {
   overflow-wrap: anywhere;
 }
 
-.yolo-acp-note-chip__remove {
+.yolo-acp-note-chip > button.yolo-acp-note-chip__remove {
   display: flex;
   align-items: center;
+  justify-content: center;
   flex-shrink: 0;
-  height: auto;
-  padding: 0 0 0 var(--size-2-2);
-  background: transparent;
-  border: none;
-  box-shadow: none;
+  width: 24px;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
   color: var(--text-faint);
   cursor: pointer;
 }
 
-.yolo-acp-note-chip__remove:hover {
+.yolo-acp-note-chip
+  > button.yolo-acp-note-chip__remove:enabled:is(:hover, :focus-visible) {
   color: var(--text-normal);
+}
+
+/* Keep theme button chrome off the removal glyph, without hiding keyboard focus. */
+@layer {
+  .yolo-acp-note-chip > button.yolo-acp-note-chip__remove {
+    background: transparent !important;
+    border: 0 !important;
+    border-radius: var(--radius-s) !important;
+    box-shadow: none !important;
+    outline: none !important;
+  }
+
+  .yolo-acp-note-chip > button.yolo-acp-note-chip__remove:focus-visible {
+    outline: 1px solid var(--interactive-accent) !important;
+    outline-offset: -2px;
+  }
 }
 
 .yolo-acp-note-chip__icon {
@@ -685,14 +715,14 @@ button.yolo-acp-note-chip__remove:focus-visible {
   white-space: nowrap;
 }
 
+.yolo-acp-note-chip[data-included='false'] .yolo-acp-note-chip__name {
+  text-decoration: line-through;
+}
+
 .yolo-acp-path-only-label {
   flex-shrink: 0;
   font-size: var(--font-ui-smaller);
   color: var(--text-muted);
-}
-
-.yolo-acp-note-chip[data-included='false'] .yolo-acp-path-only-label {
-  color: inherit;
 }
 
 .yolo-acp-command-item > .yolo-acp-path-only-label {
@@ -737,7 +767,6 @@ button.yolo-acp-note-chip__remove:focus-visible {
   padding: 0;
 }
 
-.yolo-acp-note-chip__remove:focus-visible,
 .yolo-acp-input-image-remove:focus-visible {
   outline: 2px solid var(--interactive-accent);
   outline-offset: 1px;

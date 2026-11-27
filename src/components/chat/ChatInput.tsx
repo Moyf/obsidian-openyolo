@@ -5,6 +5,7 @@ import type {
 import {
   ArrowUp,
   FileText,
+  Link2,
   Paperclip,
   Save,
   Square,
@@ -945,41 +946,51 @@ function ChatInput({
           externalFiles.length > 0 ||
           images.length > 0 ? (
             <div className="yolo-chat-user-input-files">
-              {currentNote ? (
-                <AttachmentChip
-                  className="is-current"
-                  disabled={chipDisabled}
-                  included={!omitCurrentNote}
-                  label={`${currentDocumentLabel}: ${currentNote.basename}`}
-                  tooltip={currentNote.path}
-                  onToggle={() => setOmitCurrentNote((muted) => !muted)}
-                >
-                  <FileText size={12} className="yolo-acp-note-chip__icon" />
-                  <span className="yolo-acp-note-chip__name">
-                    {currentNote.basename}
-                  </span>
-                </AttachmentChip>
-              ) : null}
-              {selectionPreviews ? (
-                <AttachmentChip
-                  className="is-selection"
-                  disabled={chipDisabled}
-                  included={!omitSelection}
-                  label={
-                    selectionLineToken
-                      ? `${selectionLabel} ${selectionLineToken}`
-                      : selectionLabel
-                  }
-                  tooltip={selectionPreviews.tooltip}
-                  onToggle={() => setOmitSelection((muted) => !muted)}
-                >
-                  <TextSelect size={12} className="yolo-acp-note-chip__icon" />
-                  <span className="yolo-acp-note-chip__name">
-                    {selectionLineToken
-                      ? `${selectionLineToken} ${selectionPreviews.chip}`
-                      : selectionPreviews.chip}
-                  </span>
-                </AttachmentChip>
+              {currentNote || selectionPreviews ? (
+                <div className="yolo-acp-auto-context">
+                  {currentNote ? (
+                    <AttachmentChip
+                      className="is-current"
+                      disabled={chipDisabled}
+                      included={!omitCurrentNote}
+                      label={`${currentDocumentLabel}: ${currentNote.basename}`}
+                      tooltip={currentNote.path}
+                      onToggle={() => setOmitCurrentNote((muted) => !muted)}
+                    >
+                      <FileText
+                        size={12}
+                        className="yolo-acp-note-chip__icon"
+                      />
+                      <span className="yolo-acp-note-chip__name">
+                        {currentNote.basename}
+                      </span>
+                    </AttachmentChip>
+                  ) : null}
+                  {selectionPreviews ? (
+                    <AttachmentChip
+                      className="is-selection"
+                      disabled={chipDisabled}
+                      included={!omitSelection}
+                      label={
+                        selectionLineToken
+                          ? `${selectionLabel} ${selectionLineToken}`
+                          : selectionLabel
+                      }
+                      tooltip={selectionPreviews.tooltip}
+                      onToggle={() => setOmitSelection((muted) => !muted)}
+                    >
+                      <TextSelect
+                        size={12}
+                        className="yolo-acp-note-chip__icon"
+                      />
+                      <span className="yolo-acp-note-chip__name">
+                        {selectionLineToken
+                          ? `${selectionLineToken} ${selectionPreviews.chip}`
+                          : selectionPreviews.chip}
+                      </span>
+                    </AttachmentChip>
+                  ) : null}
+                </div>
               ) : null}
               {notes.map(({ file, included }) => {
                 const name = file.extension === 'md' ? file.basename : file.name
@@ -1018,9 +1029,11 @@ function ChatInput({
                   }}
                 >
                   <span className="yolo-acp-note-chip__name">{file.name}</span>
-                  <span className="yolo-acp-path-only-label">
-                    {pathOnlyLabel}
-                  </span>
+                  <Link2
+                    size={12}
+                    className="yolo-acp-note-chip__icon yolo-acp-note-chip__path-icon"
+                    aria-hidden="true"
+                  />
                 </AttachmentChip>
               ))}
               {externalFiles.map(({ file, included }) => (
