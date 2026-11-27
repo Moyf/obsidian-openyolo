@@ -223,6 +223,7 @@ export default function ChatApp({
         <SessionPanel
           key={tabId}
           tabId={tabId}
+          availability={availability}
           viewedChild={viewedChild}
           onViewChild={setViewedChild}
           selectionInbox={selectionInbox}

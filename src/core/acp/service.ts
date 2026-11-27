@@ -60,6 +60,8 @@ function nextTabId(): string {
 type TabRecord = {
   tabId: string
   store: SessionStateStore
+  /** Exact directory sent on ACP setup, or reserved for this draft's first setup. */
+  cwd?: string
   sessionId: string | null
   desiredMode: string | null
   controlMutationTail: Promise<void>
@@ -227,11 +229,26 @@ export class AcpSessionService {
   }
 
   private vaultCwd(): string {
-    const adapter = this.app.vault.adapter as { getBasePath?: () => string }
-    if (typeof adapter.getBasePath !== 'function') {
+    const cwd = this.vaultDirectory()
+    if (cwd === undefined) {
       throw new Error('Vault base path is unavailable on this platform')
     }
-    return adapter.getBasePath()
+    return cwd
+  }
+
+  private vaultDirectory(): string | undefined {
+    const adapter = this.app.vault.adapter as { getBasePath?: () => string }
+    return typeof adapter.getBasePath === 'function'
+      ? adapter.getBasePath()
+      : undefined
+  }
+
+  private sessionCwd(tab: TabRecord): string {
+    const cwd = this.vaultCwd()
+    if (tab.cwd !== undefined && tab.cwd !== cwd) {
+      throw new Error('ACP session belongs to a different Vault')
+    }
+    return cwd
   }
 
   getAvailability(): AvailabilityState {
@@ -246,10 +263,33 @@ export class AcpSessionService {
     return this.client?.agentInfo ?? null
   }
 
-  async listUserSkills() {
+  private skillDirectory(tab: TabRecord): string | undefined {
+    if (tab.loadGeneration !== null) return undefined
+    return tab.cwd === this.vaultDirectory() ? tab.cwd : undefined
+  }
+
+  async listSkills(tabId: string, sessionId: string | null) {
+    const tab = this.tabs.get(tabId)
     const client = this.client
-    const skills = await client?.listUserSkills?.()
-    return client === this.client ? (skills ?? []) : []
+    if (
+      !tab ||
+      tab.closed ||
+      tab.sessionId !== sessionId ||
+      !client?.isConnected
+    )
+      return []
+    const generation = this.activeGeneration
+    const cwd = this.skillDirectory(tab)
+    const skills = await client.listSkills?.(cwd)
+    return this.tabs.get(tabId) === tab &&
+      !tab.closed &&
+      this.client === client &&
+      client.isConnected &&
+      generation === this.activeGeneration &&
+      sessionId === tab.sessionId &&
+      cwd === this.skillDirectory(tab)
+      ? (skills ?? [])
+      : []
   }
 
   getAgentCapabilities(): AgentCapabilities {
@@ -968,6 +1008,7 @@ export class AcpSessionService {
     const tab: TabRecord = {
       tabId,
       store,
+      cwd: this.vaultDirectory(),
       sessionId: null,
       desiredMode,
       controlMutationTail: Promise.resolve(),
@@ -1104,7 +1145,7 @@ export class AcpSessionService {
       'session/fork',
       {
         sessionId,
-        cwd: this.vaultCwd(),
+        cwd: this.sessionCwd(source),
         mcpServers: [],
       },
       { generation },
@@ -1150,9 +1191,11 @@ export class AcpSessionService {
     }
     const tabId = nextTabId()
     const store = new SessionStateStore(title)
+    const cwd = this.vaultCwd()
     const tab: TabRecord = {
       tabId,
       store,
+      cwd,
       sessionId,
       desiredMode: null,
       controlMutationTail: Promise.resolve(),
@@ -1179,7 +1222,7 @@ export class AcpSessionService {
         'session/load',
         {
           sessionId,
-          cwd: this.vaultCwd(),
+          cwd,
           mcpServers: [],
         },
         { generation, signal: loadController.signal },
@@ -1371,6 +1414,7 @@ export class AcpSessionService {
 
   private async ensureSession(tab: TabRecord): Promise<string> {
     if (tab.closed) throw new Error('Tab is closed')
+    this.sessionCwd(tab)
     if (tab.sessionPromise) return tab.sessionPromise
     if (
       tab.sessionId &&
@@ -1392,6 +1436,8 @@ export class AcpSessionService {
     await this.ensureStarted()
     if (tab.closed) throw new Error('Tab is closed')
     const generation = this.activeGeneration
+    const cwd = this.sessionCwd(tab)
+    tab.cwd = cwd
 
     if (tab.sessionId) {
       const sessionId = tab.sessionId
@@ -1401,7 +1447,7 @@ export class AcpSessionService {
           'session/resume',
           {
             sessionId,
-            cwd: this.vaultCwd(),
+            cwd,
             mcpServers: [],
           },
           { generation },
@@ -1412,7 +1458,7 @@ export class AcpSessionService {
           'session/load',
           {
             sessionId,
-            cwd: this.vaultCwd(),
+            cwd,
             mcpServers: [],
           },
           { generation },
@@ -1440,7 +1486,7 @@ export class AcpSessionService {
     const response = await this.request<NewSessionResponse>(
       'session/new',
       {
-        cwd: this.vaultCwd(),
+        cwd,
         mcpServers: [],
       },
       { generation },

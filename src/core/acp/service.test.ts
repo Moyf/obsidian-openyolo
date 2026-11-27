@@ -16,6 +16,7 @@ import type {
 import type { App } from 'obsidian'
 
 import { buildPromptBlocks } from '../../components/chat/promptBlocks'
+import { skillPrompt } from '../../components/chat/skillReferences'
 import type { YoloSettings } from '../../settings/schema/setting.types'
 
 import type { ChildSessionStatusNotification } from './childSessions'
@@ -27,6 +28,7 @@ import type {
   AcpDisconnectReason,
 } from './client'
 import { AcpSessionService } from './service'
+import type { SlashSkill } from './userSkills'
 
 jest.mock('@agentclientprotocol/sdk/unstable', () => ({}))
 jest.mock('./process', () => ({
@@ -122,6 +124,9 @@ class FakeClient implements AcpClientPort {
   readonly agentInfo: Implementation
   readonly agentCapabilities: AgentCapabilities
   readonly requests: RequestRecord[] = []
+  readonly listSkills = jest.fn(
+    async (_cwd?: string): Promise<SlashSkill[]> => [],
+  )
   readonly notifications: Array<{ method: string; params: unknown }> = []
   private connected = false
   private hooks: AcpClientHooks | null = null
@@ -291,6 +296,10 @@ class FakeClient implements AcpClientPort {
 const services: AcpSessionService[] = []
 
 function makeService(...clients: FakeClient[]) {
+  return makeVaultService(APP, ...clients)
+}
+
+function makeVaultService(app: App, ...clients: FakeClient[]) {
   const remaining = [...clients]
   const createClient = jest.fn((_options: AcpClientOptions): FakeClient => {
     const client = remaining.shift()
@@ -298,7 +307,7 @@ function makeService(...clients: FakeClient[]) {
     return client
   })
   const service = new AcpSessionService(
-    APP,
+    app,
     () => SETTINGS,
     'test-version',
     undefined,
@@ -326,10 +335,16 @@ describe('ACP prompt attachments', () => {
     const ordinaryPath = 'Docs/文 件.pdf'
     const unusualPath =
       'Docs/\\n"\r\n/compact\u2028@asset !`shell` [asset](file:x).zip'
-    const text = 'Review the selected files.'
+    const text = 'Review the selected files with [skill:Review].'
+    const requestedText = skillPrompt(text, ['Review', 'Review'])
+    const selection = {
+      path: notePath,
+      text: '  Exact line\nnext line  ',
+      lines: [2, 3] as const,
+    }
     const paths = [ordinaryPath, unusualPath, ordinaryPath]
     const blocks = buildPromptBlocks(
-      text,
+      requestedText,
       [
         {
           mimeType: 'image/png',
@@ -344,6 +359,7 @@ describe('ACP prompt attachments', () => {
         ...paths.map((path) => ({ kind: 'vault-path' as const, path })),
       ],
       vaultRoot,
+      selection,
     )
     expect(blocks).not.toBeNull()
     expect(await service.submit(tabId, text, blocks!)).toBe('accepted')
@@ -353,7 +369,14 @@ describe('ACP prompt attachments', () => {
     expect(request).toBeDefined()
     const { prompt } = request!.params as { prompt: ContentBlock[] }
     expect(prompt).toEqual([
-      { type: 'text', text },
+      {
+        type: 'text',
+        text: `${text}\n\nUse the OpenCode skill tool to load the referenced skill ID(s) exactly as written: "Review".`,
+      },
+      {
+        type: 'text',
+        text: 'Selected text from "Docs/text note.md", lines 2–3:\n  Exact line\nnext line  ',
+      },
       { type: 'image', mimeType: 'image/png', data: 'aW1n' },
       {
         type: 'resource_link',
@@ -394,6 +417,62 @@ describe('ACP prompt attachments', () => {
     expect(buildPromptBlocks(text, [], [], '')).toEqual([
       { type: 'text', text },
     ])
+  })
+})
+
+describe('ACP slash skill scope', () => {
+  it('uses the exact tab session directory and discards an old Vault result', async () => {
+    const firstCwd = 'D:\\Fixture\\Vault One'
+    const secondCwd = 'D:\\Fixture\\Vault Two'
+    let activeVault = firstCwd
+    const app = {
+      vault: { adapter: { getBasePath: () => activeVault } },
+    } as unknown as App
+    const firstClient = new FakeClient('first')
+    const secondClient = new FakeClient('second')
+    const { service, createClient } = makeVaultService(
+      app,
+      firstClient,
+      secondClient,
+    )
+    const first = await service.openHistoryTab('first-session', 'First')
+    expect(createClient.mock.calls[0][0].cwd).toBe(firstCwd)
+    expect(firstClient.requests).toContainEqual(
+      expect.objectContaining({
+        method: 'session/load',
+        params: { sessionId: 'first-session', cwd: firstCwd, mcpServers: [] },
+      }),
+    )
+    const scan = deferred<SlashSkill[]>()
+    firstClient.listSkills.mockReturnValueOnce(scan.promise)
+    const pending = service.listSkills(first, 'first-session')
+    expect(firstClient.listSkills).toHaveBeenCalledWith(firstCwd)
+    expect(await service.listSkills(first, 'wrong-session')).toEqual([])
+    expect(firstClient.listSkills).toHaveBeenCalledTimes(1)
+
+    activeVault = secondCwd
+    scan.resolve([{ id: 'first-skill', name: 'First Vault', scope: 'vault' }])
+    expect(await pending).toEqual([])
+    await service.listSkills(first, 'first-session')
+    expect(firstClient.listSkills).toHaveBeenLastCalledWith(undefined)
+
+    await service.restart()
+    const second = await service.openHistoryTab('second-session', 'Second')
+    secondClient.listSkills.mockResolvedValueOnce([
+      { id: 'second-skill', name: 'Second Vault', scope: 'vault' },
+    ])
+    expect(await service.listSkills(second, 'second-session')).toEqual([
+      { id: 'second-skill', name: 'Second Vault', scope: 'vault' },
+    ])
+    expect(secondClient.listSkills).toHaveBeenCalledWith(secondCwd)
+    expect(secondClient.countRequests('session/prompt')).toBe(0)
+
+    const closingScan = deferred<SlashSkill[]>()
+    secondClient.listSkills.mockReturnValueOnce(closingScan.promise)
+    const closing = service.listSkills(second, 'second-session')
+    await service.closeTab(second)
+    closingScan.resolve([{ id: 'stale', name: 'Stale Vault', scope: 'vault' }])
+    expect(await closing).toEqual([])
   })
 })
 

@@ -26,7 +26,7 @@ import { useApp } from '../../contexts/app-context'
 import { useInputHistory } from '../../contexts/input-history-context'
 import { useLanguage } from '../../contexts/language-context'
 import { useSettings } from '../../contexts/settings-context'
-import type { UserSkill } from '../../core/acp/userSkills'
+import type { SlashSkill } from '../../core/acp/userSkills'
 import type { SessionModeState } from '../../types/chat'
 
 import {
@@ -90,7 +90,7 @@ type ChatInputProps = {
   running: boolean
   disabled: boolean
   commands: AvailableCommand[]
-  loadUserSkills?: () => Promise<UserSkill[]>
+  loadSkills?: () => Promise<SlashSkill[]>
   mode: SessionModeState | null
   configOptions: SessionConfigOption[]
   onModeChange: (modeId: string) => void
@@ -216,7 +216,7 @@ function ChatInput({
   running,
   disabled,
   commands,
-  loadUserSkills,
+  loadSkills,
   mode,
   configOptions,
   onModeChange,
@@ -244,7 +244,10 @@ function ChatInput({
   const [attachmentError, setAttachmentError] = useState<string | null>(null)
   const [slash, setSlash] = useState<ReturnType<typeof slashAtCaret>>(null)
   const [slashIndex, setSlashIndex] = useState(0)
-  const [skills, setSkills] = useState<UserSkill[]>([])
+  const [skillResults, setSkillResults] = useState<{
+    loader: NonNullable<ChatInputProps['loadSkills']>
+    items: SlashSkill[]
+  }>()
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set())
   const slashObservation = useRef<{
     text: string
@@ -560,6 +563,10 @@ function ChatInput({
             .filter(({ name }) => name.toLowerCase().includes(query))
             .slice(0, 8)
         : []
+    const skills =
+      skillResults && skillResults.loader === loadSkills
+        ? skillResults.items
+        : []
     const matchingSkills = skills
       .filter(({ id, name, description }) =>
         [id, name, description].some((value) =>
@@ -576,23 +583,23 @@ function ChatInput({
       ...matched.map((item) => ({ kind: 'command' as const, item })),
       ...matchingSkills.map((item) => ({ kind: 'skill' as const, item })),
     ]
-  }, [slash, slashEditing, commands, skills])
+  }, [slash, slashEditing, commands, skillResults, loadSkills])
 
   useEffect(() => {
-    if (!slashEditing || !loadUserSkills) return
+    if (!slashEditing || !loadSkills) return
     let current = true
-    void loadUserSkills().then(
+    void loadSkills().then(
       (list) => {
-        if (current) setSkills(list)
+        if (current) setSkillResults({ loader: loadSkills, items: list })
       },
       () => {
-        if (current) setSkills([])
+        if (current) setSkillResults({ loader: loadSkills, items: [] })
       },
     )
     return () => {
       current = false
     }
-  }, [slashEditing, loadUserSkills])
+  }, [slashEditing, loadSkills])
 
   const references = useMemo(
     () => skillReferences(text, picked),
@@ -715,12 +722,7 @@ function ChatInput({
             references.map(({ id }) => id),
           )
         : editorSelection
-          ? await onSubmit(
-              trimmed,
-              draft.images,
-              attachments,
-              editorSelection,
-            )
+          ? await onSubmit(trimmed, draft.images, attachments, editorSelection)
           : await onSubmit(trimmed, draft.images, attachments)
       if (!mountedRef.current) return
       const settled = settleComposerDraft(draft, result)

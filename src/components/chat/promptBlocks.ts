@@ -5,7 +5,10 @@ import type { ContentBlock } from '@agentclientprotocol/sdk/unstable'
 
 import type { InputImage } from './ChatInput'
 import { type ComposerAttachment, hasSlashCommandPrefix } from './composer'
-import { type EditorSelectionSnapshot, selectionPrompt } from './editorSelection'
+import {
+  type EditorSelectionSnapshot,
+  selectionPrompt,
+} from './editorSelection'
 
 function quoteVaultPath(path: string): string {
   // Keep filenames on one line and escape syntax for mentions, inline shell,

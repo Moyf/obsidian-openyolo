@@ -2,6 +2,8 @@
 import { act } from 'react'
 import { type Root, createRoot } from 'react-dom/client'
 
+import type { SlashSkill } from '../../core/acp/userSkills'
+
 import ChatInput from './ChatInput'
 import { EditorSelectionInbox } from './editorSelection'
 
@@ -54,13 +56,31 @@ describe('chat composer', () => {
   let textarea: HTMLTextAreaElement
   let readers: FileReader[]
   let selectionInbox: EditorSelectionInbox
-  const loadUserSkills = jest.fn(async () => [
-    { id: 'compact', name: 'Synthetic compact skill' },
+  const loadSkills = jest.fn(async (): Promise<SlashSkill[]> => [
+    { id: 'compact', name: 'Synthetic compact skill', scope: 'vault' },
     { id: 'Review', name: 'Synthetic review skill' },
   ])
   const submit = jest.fn<Promise<'accepted' | 'failed'>, unknown[]>(
     async () => 'accepted',
   )
+
+  function render(loader = loadSkills as () => Promise<SlashSkill[]>) {
+    root.render(
+      <ChatInput
+        running={false}
+        disabled={false}
+        commands={[{ name: 'compact', description: 'Compact the session' }]}
+        loadSkills={loader}
+        mode={null}
+        configOptions={[]}
+        onModeChange={jest.fn()}
+        onConfigOptionChange={jest.fn()}
+        onSubmit={submit}
+        onCancel={jest.fn()}
+        selectionInbox={selectionInbox}
+      />,
+    )
+  }
 
   beforeEach(async () => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -92,23 +112,7 @@ describe('chat composer', () => {
     host = document.createElement('div')
     document.body.appendChild(host)
     root = createRoot(host)
-    await act(async () => {
-      root.render(
-        <ChatInput
-          running={false}
-          disabled={false}
-          commands={[{ name: 'compact', description: 'Compact the session' }]}
-          loadUserSkills={loadUserSkills}
-          mode={null}
-          configOptions={[]}
-          onModeChange={jest.fn()}
-          onConfigOptionChange={jest.fn()}
-          onSubmit={submit}
-          onCancel={jest.fn()}
-          selectionInbox={selectionInbox}
-        />,
-      )
-    })
+    await act(async () => render())
     textarea = host.querySelector('textarea')!
     await act(async () => changeDraft('Test image attachment'))
   })
@@ -464,12 +468,13 @@ describe('chat composer', () => {
     expect(host.querySelector('[role="status"]')?.textContent).toContain(
       'Remove path-only attachments',
     )
+    await act(async () => pressKey('Escape'))
     await act(async () => pressEnter())
     expect(submit).toHaveBeenCalledTimes(1)
     await act(async () => remove.click())
     expect(host.querySelector('.yolo-acp-note-chip')).toBeNull()
     expect(document.activeElement).toBe(textarea)
-    await act(async () => pressEnter())
+    await act(async () => sendButton().click())
     expect(submit).toHaveBeenLastCalledWith('/compact', [], [])
   })
 
@@ -518,6 +523,8 @@ describe('chat composer', () => {
         group.getAttribute('aria-label'),
       ),
     ).toEqual(['chat.slashCommands', 'chat.slashSkills'])
+    expect(options()[0].textContent).not.toContain('chat.slashVaultScope')
+    expect(options()[1].textContent).toContain('chat.slashVaultScope')
     await act(async () => pressKey('ArrowDown'))
     expect(options()[1].getAttribute('aria-selected')).toBe('true')
     await act(async () => pressKey('Tab'))
@@ -533,7 +540,42 @@ describe('chat composer', () => {
     ])
   })
 
-  it('preserves multiline prefix/suffix, @ attachments and selection; deletion removes the exact reference', async () => {
+  it('hides the previous catalog and ignores late results after a session switch', async () => {
+    await act(async () => changeDraft('/rev'))
+    expect(options()[0].textContent).toContain('Synthetic review skill')
+
+    let resolveOld!: (items: SlashSkill[]) => void
+    let resolveNew!: (items: SlashSkill[]) => void
+    await act(async () =>
+      render(
+        () =>
+          new Promise((resolve) => {
+            resolveOld = resolve
+          }),
+      ),
+    )
+    expect(options()).toHaveLength(0)
+    await act(async () =>
+      render(
+        () =>
+          new Promise((resolve) => {
+            resolveNew = resolve
+          }),
+      ),
+    )
+    await act(async () =>
+      resolveNew([{ id: 'review-new', name: 'New Vault', scope: 'vault' }]),
+    )
+    await act(async () =>
+      resolveOld([{ id: 'review-old', name: 'Stale Vault', scope: 'vault' }]),
+    )
+    expect(options().map((option) => option.textContent)).toEqual([
+      '/review-new · New Vault · chat.slashVaultScope',
+    ])
+    expect(submit).not.toHaveBeenCalled()
+  })
+
+  it('keeps text and path-only mentions with an exact selection when adding or deleting an inline skill', async () => {
     await act(async () => selectionInbox.offer({ snapshot, explicit: true }))
     const original = 'first\nuse /review afterward'
     await act(async () => changeDraft(original, original.indexOf('view')))
@@ -544,13 +586,18 @@ describe('chat composer', () => {
     expect(textarea.selectionStart).toBe(tokenEnd)
     await act(async () => changeDraft(`${textarea.value} @data`))
     await act(async () => pressEnter())
+    await act(async () => changeDraft(`${textarea.value}@spec`))
+    await act(async () => pressEnter())
     expect(submit).not.toHaveBeenCalled()
     submit.mockResolvedValueOnce('failed')
     await act(async () => pressEnter())
     expect(submit).toHaveBeenCalledWith(
       'first\nuse [skill:Review] afterward',
       [],
-      [{ path: 'Work/data.csv', name: 'data.csv' }],
+      [
+        { path: 'Work/data.csv', name: 'data.csv' },
+        { kind: 'vault-path', path: 'Work/spec.pdf' },
+      ],
       snapshot,
       ['Review'],
     )
@@ -563,7 +610,10 @@ describe('chat composer', () => {
     expect(submit).toHaveBeenLastCalledWith(
       'first\nuse  afterward',
       [],
-      [{ path: 'Work/data.csv', name: 'data.csv' }],
+      [
+        { path: 'Work/data.csv', name: 'data.csv' },
+        { kind: 'vault-path', path: 'Work/spec.pdf' },
+      ],
       snapshot,
     )
   })

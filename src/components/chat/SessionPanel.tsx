@@ -1,12 +1,13 @@
 import type { App } from 'obsidian'
 import { Notice } from 'obsidian'
-import { memo, useCallback, useEffect, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 
 import { useApp } from '../../contexts/app-context'
 import { useInputHistory } from '../../contexts/input-history-context'
 import { useLanguage } from '../../contexts/language-context'
 import { useSessionService } from '../../contexts/service-context'
 import { useSettings } from '../../contexts/settings-context'
+import type { AvailabilityState } from '../../core/acp/service'
 import { saveConversationLog } from '../../core/chatLog'
 import type { ChatSessionState } from '../../types/chat'
 
@@ -54,6 +55,7 @@ function ErrorBanner({ error }: { error: string }) {
 
 type SessionPanelProps = {
   tabId: string
+  availability: AvailabilityState
   viewedChild: string | null
   onViewChild: (sessionId: string | null) => void
   selectionInbox: EditorSelectionInbox
@@ -61,6 +63,7 @@ type SessionPanelProps = {
 
 function SessionPanel({
   tabId,
+  availability,
   viewedChild,
   onViewChild,
   selectionInbox,
@@ -89,7 +92,14 @@ function SessionPanel({
     }
   }, [service, tabId])
 
-  const loadUserSkills = useCallback(() => service.listUserSkills(), [service])
+  const sessionId = state?.sessionId ?? null
+  const loadSkills = useMemo(
+    () =>
+      availability === 'ready'
+        ? () => service.listSkills(tabId, sessionId)
+        : undefined,
+    [availability, service, tabId, sessionId],
+  )
 
   const handleSubmit = useCallback(
     async (
@@ -199,7 +209,7 @@ function SessionPanel({
             running={running}
             disabled={state.status === 'loading'}
             commands={state.commands}
-            loadUserSkills={loadUserSkills}
+            loadSkills={loadSkills}
             mode={state.mode}
             configOptions={state.configOptions}
             onModeChange={handleModeChange}

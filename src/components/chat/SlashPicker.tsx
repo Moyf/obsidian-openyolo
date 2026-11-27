@@ -2,11 +2,11 @@ import type { AvailableCommand } from '@agentclientprotocol/sdk/unstable'
 import { useLayoutEffect, useRef } from 'react'
 
 import { useLanguage } from '../../contexts/language-context'
-import type { UserSkill } from '../../core/acp/userSkills'
+import type { SlashSkill } from '../../core/acp/userSkills'
 
 export type SlashCandidate =
   | { kind: 'command'; item: AvailableCommand }
-  | { kind: 'skill'; item: UserSkill }
+  | { kind: 'skill'; item: SlashSkill }
 
 export function SlashPicker({
   id,
@@ -63,6 +63,10 @@ export function SlashPicker({
                   <span className="yolo-acp-command-item__label">
                     /{label}
                     {displayName ? ` · ${displayName}` : ''}
+                    {candidate.kind === 'skill' &&
+                    candidate.item.scope === 'vault'
+                      ? ` · ${t('chat.slashVaultScope')}`
+                      : ''}
                   </span>
                   {candidate.item.description && (
                     <span className="yolo-acp-command-desc">

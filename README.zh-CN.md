@@ -47,9 +47,22 @@ Obsidian / OpenYOLO ←→ ACP ←→ opencode ←→ AI 模型
 
 连接 Windows 原生 OpenCode V2 后，在草稿开头或空白字符后输入 `/`，再输入技能 ID 的一部分。用 **↑/↓** 选择，按 **Enter** 或 **Tab** 在光标处插入高亮的 `[skill:ID]` 引用。按 **Esc** 关闭列表；在引用处按 **Backspace** 或使用撤销可移除引用。选择不会自动发送。草稿开头的「命令」和「技能」分组展示，即使两者同名。
 
-列表按 [OpenCode 优先级](https://opencode.ai/docs/skills#precedence) 限量读取用户技能的元数据：`.claude/skills`、`.agents/skills`，再到 OpenCode 用户配置下的 `skill` 和 `skills`。支持普通文件、直接指向本地清单文件的链接，以及指向包含普通 `SKILL.md` 文件的本地技能目录的 junction 或符号链接。不扫描链接形式的根目录或分组、网络共享、项目或笔记库目录，也不扫描额外配置的技能源。列表支持最长 128 个字母、组合标记、数字、点、下划线或连字符组成的 ID，以及未添加额外 ACP 参数的标准 Windows 原生 `opencode` / `opencode2` 启动方式。
+列表限量读取标准用户技能目录和当前 ACP 会话实际使用的笔记库根目录的 YAML 元数据（新草稿使用首次建立会话时的目录）。不以当前笔记定位，不向上搜索笔记库的父目录，也不读取额外配置的技能源。标有「笔记库」的条目来自当前笔记库。ID 区分大小写，取技能源根目录下的 Markdown 文件名或 `SKILL.md` 所在的文件夹名，不取 YAML 的 `name`。列表支持最长 128 个字母、组合标记、数字、点、下划线或连字符组成的 ID，以及未添加额外 ACP 参数的标准 Windows 原生 `opencode` / `opencode2` 启动方式。
 
-发送时，OpenYOLO 通过普通文本提示词请求 OpenCode 按准确的 ID 加载技能，不发送技能正文，也不绕过 OpenCode 的权限。草稿开头的命令遵循 OpenCode 原有规则；`/compact` 等命令可能忽略参数。
+对于列表扫描到的同名 ID，按 [OpenCode V2 的顺序](https://opencode.ai/docs/skills#precedence)，排在后面的来源优先：
+
+1. 用户 `.claude/skills`，再到笔记库 `.claude/skills`。
+2. 用户 `.agents/skills`，再到笔记库 `.agents/skills`。
+3. OpenCode 用户配置下的 `skill`，再到 `skills`。
+4. 笔记库 `.opencode/skill`，再到 `.opencode/skills`。
+
+要在某个笔记库覆盖同名的 OpenCode 用户技能，请把同 ID 的定义放在该笔记库的 `.opencode/skills`；笔记库的 `.claude` 和 `.agents` 不会覆盖 OpenCode 用户配置。OpenCode 还可能加载列表未扫描的其他来源（例如显式配置的技能源），其中有些优先级更高。
+
+列表不遍历链接形式的根目录、分组、多层链接或网络共享。笔记库只支持一步直达同库目标的链接：技能清单文件链接，或指向包含普通 `SKILL.md` 的单个技能目录的 junction / 符号链接。跳过有多个硬链接的笔记库清单。用户级技能保留原有的本地链接支持。每个来源最多扫描六层子目录、2,048 个条目和 256 个清单，每个清单最多读取 8 KiB 的文件开头来解析 YAML。
+
+[OpenCode V2.4.1 的 ACP](https://github.com/anomalyco/opencode/blob/v2.4.1/packages/cli-rs/crates/acp/src/agent.rs) 提供命令列表，但没有可用的技能列表请求、技能提示块或技能激活请求。发送时，OpenYOLO 用**普通文本**明确请求按准确的 ID 加载技能，不发送技能正文，也不绕过 OpenCode 的权限；不保证实际加载。草稿开头的命令遵循 OpenCode 原有规则；`/compact` 等命令可能忽略参数。
+
+未来应优先接入 ACP 明确声明的当前会话能力，旧版本保留文本请求。也可以另行设计由用户明确选择、使用公开接口的 OpenCode 后端来提供会话级元数据目录；这需要单独设计连接和认证，也不等于支持结构化 ACP 激活。OpenYOLO 不会调用 ACP 子进程的私有服务接口。
 
 ## 访问权限
 
