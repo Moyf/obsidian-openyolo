@@ -180,7 +180,6 @@ function HistoryDropdown({
         ref={triggerRef}
         type="button"
         className="clickable-icon"
-        title={t('chat.history', 'History')}
         aria-label={t('chat.history', 'History')}
         aria-haspopup="dialog"
         aria-controls={open ? popupId : undefined}
@@ -275,7 +274,6 @@ function HeaderBar({
         <button
           type="button"
           className="clickable-icon"
-          title={forking ? t('chat.forking') : t('chat.forkConversation')}
           aria-label={t('chat.forkConversation')}
           disabled={!canFork || forking}
           aria-busy={forking}
@@ -287,7 +285,6 @@ function HeaderBar({
         <button
           type="button"
           className="clickable-icon"
-          title={t('chat.newChat', 'New chat')}
           aria-label={t('chat.newChat', 'New chat')}
           onClick={onNew}
         >

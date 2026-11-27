@@ -3131,12 +3131,23 @@ button.yolo-assistant-message-metadata-toggle:hover {
 .yolo-acp-textarea {
   position: relative;
   height: var(--yolo-composer-height, auto);
-  background: transparent;
   resize: none;
   min-height: calc(var(--font-ui-small) * 3);
   max-height: 160px;
   color: var(--text-normal);
   box-shadow: none;
+}
+
+/* The outer composer paints the surface, even when themes force field backgrounds. */
+@layer {
+  .yolo-chat-user-input-editor > textarea.yolo-acp-textarea {
+    background: transparent !important;
+  }
+
+  /* Some themes flatten every element's radius, including inline spans. */
+  .yolo-acp-skill-mirror .yolo-acp-skill-mark {
+    border-radius: 3px !important;
+  }
 }
 
 .yolo-acp-skill-mirror {
@@ -3149,21 +3160,15 @@ button.yolo-assistant-message-metadata-toggle:hover {
   color: transparent;
 }
 
-.yolo-acp-skill-mirror mark {
-  padding: 0;
-  margin: 0;
-  border: 0;
-  font: inherit;
-  color: transparent;
-  background: color-mix(
+.yolo-acp-skill-mirror .yolo-acp-skill-mark {
+  /* Paint the inline fragments without adding width to the mirror text. */
+  background-color: color-mix(
     in srgb,
-    var(--background-primary) 85%,
+    var(--background-modifier-form-field) 76%,
     var(--text-normal)
   );
-  border-radius: var(--radius-s);
-  box-shadow: none;
+  box-decoration-break: clone;
   text-shadow: none;
-  filter: none;
 }
 
 .yolo-acp-slash-heading {
@@ -3402,11 +3407,32 @@ button.yolo-acp-note-chip__remove:focus-visible {
 
 .yolo-popover-surface--default
   .yolo-model-select-list
+  > button.yolo-acp-command-item,
+.yolo-acp-command-popup
+  .yolo-model-select-list
+  > [role='group']
   > button.yolo-acp-command-item {
   justify-content: flex-start;
   align-items: flex-start;
   height: auto;
   padding: var(--size-4-2) var(--size-4-3);
+}
+
+.yolo-acp-command-popup [role='group'] > button.yolo-acp-command-item {
+  box-sizing: border-box;
+  display: flex;
+  min-width: 0;
+  text-align: left;
+}
+
+.yolo-acp-command-popup [role='group'] .yolo-acp-command-item__content {
+  flex: 1;
+}
+
+.yolo-acp-command-popup [role='group'] .yolo-acp-command-item__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .yolo-acp-command-item__content {

@@ -4,18 +4,24 @@ import type { Editor, TFile } from 'obsidian'
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
-export function selectionPreview(text: string): string {
+export function selectionPreview(text: string, maxGraphemes = 32): string {
   // Iterate only the start of the excerpt and cap code units too: one
   // grapheme can include a very long run of combining marks.
+  let preview = ''
   let count = 0
-  let end = 0
+  let space = false
   for (const { segment, index } of segmenter.segment(text)) {
-    if (count === 32 || index + segment.length > 256) break
-    end = index + segment.length
-    count++
+    if (index + segment.length > 256) return `${preview}…`
+    if (/^\s+$/u.test(segment)) {
+      space = count > 0
+      continue
+    }
+    count += space ? 2 : 1
+    if (count > maxGraphemes) return `${preview}…`
+    preview += space ? ` ${segment}` : segment
+    space = false
   }
-  const preview = text.slice(0, end).replace(/\s+/gu, ' ').trim()
-  return end < text.length || !preview ? `${preview}…` : preview
+  return preview || '…'
 }
 
 export type EditorSelectionSnapshot = Readonly<{
@@ -77,10 +83,11 @@ export class EditorSelectionInbox {
 
 export function selectionLineRange(
   lines: EditorSelectionSnapshot['lines'],
+  separator = '–',
 ): string {
   if (!lines) return ''
   const [first, last] = lines
-  return first === last ? String(first) : `${first}–${last}`
+  return first === last ? String(first) : `${first}${separator}${last}`
 }
 
 export function selectionPrompt(snapshot: EditorSelectionSnapshot): string {

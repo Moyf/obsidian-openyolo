@@ -192,13 +192,11 @@ describe('chat composer', () => {
     await act(async () => selectionInbox.offer({ snapshot, source: 'open' }))
     expect(textarea.value).toBe('')
     expect(textarea.selectionStart).toBe(0)
-    expect(selectionToggle()?.textContent).toBe('unsaved 末尾')
-    expect(selectionToggle()?.getAttribute('aria-label')).toBe(
-      'Editor/Unsaved.md\nL2–3',
-    )
+    expect(selectionToggle()?.textContent).toBe('[L2-3] unsaved 末尾')
+    expect(selectionToggle()?.getAttribute('aria-label')).toBe('unsaved 末尾')
     const labelId = selectionToggle()?.getAttribute('aria-labelledby')
     expect(labelId && document.getElementById(labelId)?.textContent).toBe(
-      'Selected text: unsaved 末尾',
+      'Selected text [L2-3]',
     )
     expect(selectionChip()?.querySelector('[title]')).toBeNull()
     expect(sendButton().disabled).toBe(true)
@@ -222,7 +220,10 @@ describe('chat composer', () => {
     await act(async () =>
       selectionInbox.offer({ snapshot: next, source: 'open' }),
     )
-    expect(selectionToggle()?.textContent).toBe('fresh selection')
+    expect(selectionToggle()?.textContent).toBe('fresh sele…')
+    expect(selectionToggle()?.getAttribute('aria-label')).toBe(
+      'fresh selection',
+    )
     await act(async () => changeDraft('Next'))
     await act(async () => pressEnter())
     expect(submit).toHaveBeenLastCalledWith('Next', [], [], next)
@@ -241,6 +242,27 @@ describe('chat composer', () => {
     expect(submit).toHaveBeenCalledTimes(2)
     expect(submit.mock.calls[1]).toEqual(submit.mock.calls[0])
     expect(textarea.value).toBe('')
+  })
+
+  it('uses a compact visible prefix and a longer path-free tooltip for long selections', async () => {
+    const previewStart = '我👩🏽‍💻'
+    const excerpt = `${previewStart}${'文'.repeat(60)}`
+    await act(async () =>
+      selectionInbox.offer({
+        snapshot: { path: 'Private/Long.md', text: excerpt, lines: [12, 12] },
+        source: 'explicit',
+      }),
+    )
+    const toggle = selectionToggle()
+    expect(toggle?.textContent).toBe(`[L12] ${previewStart}${'文'.repeat(8)}…`)
+    expect(toggle?.getAttribute('aria-label')).toBe(
+      `${previewStart}${'文'.repeat(38)}…`,
+    )
+    expect(toggle?.closest('[title]')).toBeNull()
+    const labelId = toggle?.getAttribute('aria-labelledby')
+    expect(labelId && document.getElementById(labelId)?.textContent).toBe(
+      'Selected text [L12]',
+    )
   })
 
   it('toggles selection independently and keeps the frozen excerpt without recapture', async () => {
@@ -263,6 +285,8 @@ describe('chat composer', () => {
       currentChip()?.parentElement?.querySelectorAll('button'),
     ).toHaveLength(1)
     expect(currentChip()?.textContent).toBe('Shared')
+    expect(currentChip()?.getAttribute('aria-label')).toBe('Ideas/Shared.md')
+    expect(currentChip()?.closest('[title]')).toBeNull()
     const labelId = currentChip()?.getAttribute('aria-labelledby')
     expect(labelId && document.getElementById(labelId)?.textContent).toBe(
       'Current document: Shared',
@@ -277,7 +301,7 @@ describe('chat composer', () => {
       }),
     )
     expect(selectionToggle()?.getAttribute('aria-pressed')).toBe('false')
-    expect(selectionToggle()?.textContent).toBe('unsaved 末尾')
+    expect(selectionToggle()?.textContent).toBe('[L2-3] unsaved 末尾')
     expect(currentChip()?.getAttribute('aria-pressed')).toBe('true')
     expect(textarea.value).toBe(literal)
     expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([3, 6])
@@ -689,7 +713,7 @@ describe('chat composer', () => {
     await act(async () => pressKey('Tab'))
     expect(visibleDraftText(textarea.value)).toBe('/compact ')
     expect(textarea.selectionStart).toBe(textarea.value.length)
-    expect(host.querySelector('.yolo-acp-skill-mirror mark')?.textContent).toBe(
+    expect(host.querySelector('.yolo-acp-skill-mark')?.textContent).toBe(
       '/compact',
     )
     expect(submit).not.toHaveBeenCalled()
@@ -711,7 +735,7 @@ describe('chat composer', () => {
     await act(async () => options()[1].click())
     await act(async () => changeDraft(`${textarea.value}/compact`))
     await act(async () => pressKey('Escape'))
-    expect(host.querySelectorAll('.yolo-acp-skill-mirror mark')).toHaveLength(1)
+    expect(host.querySelectorAll('.yolo-acp-skill-mark')).toHaveLength(1)
     expect(sendButton().disabled).toBe(false)
     expect(submit).not.toHaveBeenCalled()
     await act(async () => pressEnter())
@@ -723,6 +747,22 @@ describe('chat composer', () => {
       ['compact'],
       true,
     )
+  })
+
+  it('marks an actual inline skill pick after Chinese text, not a manually typed ID', async () => {
+    const loader = async (): Promise<SlashSkill[]> => [
+      { id: 'about-my-vault', name: 'About my vault' },
+    ]
+    await act(async () => render(loader))
+    await act(async () => changeDraft('我的 /about-my-vault'))
+    expect(host.querySelector('.yolo-acp-skill-mark')).toBeNull()
+    await act(async () => options()[0].click())
+    expect(visibleDraftText(textarea.value)).toBe('我的 /about-my-vault ')
+    expect(textarea.selectionStart).toBe(textarea.value.length)
+    const mark = host.querySelector('.yolo-acp-skill-mark')
+    expect(mark?.textContent).toBe('/about-my-vault')
+    expect(mark?.closest('[aria-hidden="true"]')).not.toBeNull()
+    expect(submit).not.toHaveBeenCalled()
   })
 
   it('hides the previous catalog and ignores late results after a session switch', async () => {

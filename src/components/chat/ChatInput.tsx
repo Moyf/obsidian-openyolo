@@ -906,12 +906,16 @@ function ChatInput({
   const modelOption = findConfigOption(configOptions, 'model')
   const currentDocumentLabel = t('chat.currentDocument', 'Current document')
   const selectionLabel = t('chat.selectedText', 'Selected text')
-  const selectionLines = selectionLineRange(editorSelection?.lines)
-  const selectionTooltip = selectionLines
-    ? `${editorSelection?.path}\n${t('chat.selectionLinePrefix', 'L')}${selectionLines}`
-    : (editorSelection?.path ?? '')
-  const excerptPreview = useMemo(
-    () => (editorSelection ? selectionPreview(editorSelection.text) : ''),
+  const selectionLines = selectionLineRange(editorSelection?.lines, '-')
+  const selectionLineToken = selectionLines ? `[L${selectionLines}]` : ''
+  const selectionPreviews = useMemo(
+    () =>
+      editorSelection
+        ? {
+            chip: selectionPreview(editorSelection.text, 10),
+            tooltip: selectionPreview(editorSelection.text, 40),
+          }
+        : null,
     [editorSelection],
   )
   const chipDisabled = disabled || submitting
@@ -953,7 +957,7 @@ function ChatInput({
                   disabled={chipDisabled}
                   included={!omitCurrentNote}
                   label={`${currentDocumentLabel}: ${currentNote.basename}`}
-                  tooltip={`${omitCurrentNote ? t('chat.enableCurrentDocument') : t('chat.disableCurrentDocument')}\n${currentNote.path}`}
+                  tooltip={currentNote.path}
                   onToggle={() => setOmitCurrentNote((muted) => !muted)}
                 >
                   <FileText size={12} className="yolo-acp-note-chip__icon" />
@@ -962,18 +966,24 @@ function ChatInput({
                   </span>
                 </AttachmentChip>
               ) : null}
-              {editorSelection ? (
+              {selectionPreviews ? (
                 <AttachmentChip
                   className="is-selection"
                   disabled={chipDisabled}
                   included={!omitSelection}
-                  label={`${selectionLabel}: ${excerptPreview}`}
-                  tooltip={selectionTooltip}
+                  label={
+                    selectionLineToken
+                      ? `${selectionLabel} ${selectionLineToken}`
+                      : selectionLabel
+                  }
+                  tooltip={selectionPreviews.tooltip}
                   onToggle={() => setOmitSelection((muted) => !muted)}
                 >
                   <TextSelect size={12} className="yolo-acp-note-chip__icon" />
                   <span className="yolo-acp-note-chip__name">
-                    {excerptPreview}
+                    {selectionLineToken
+                      ? `${selectionLineToken} ${selectionPreviews.chip}`
+                      : selectionPreviews.chip}
                   </span>
                 </AttachmentChip>
               ) : null}
@@ -1084,7 +1094,7 @@ function ChatInput({
                   <span key={start}>
                     {text.slice(references[index - 1]?.end ?? 0, start)}
                     {text[start]}
-                    <mark>/{id}</mark>
+                    <span className="yolo-acp-skill-mark">/{id}</span>
                     {text.slice(start + id.length + 2, end)}
                   </span>
                 ))}
