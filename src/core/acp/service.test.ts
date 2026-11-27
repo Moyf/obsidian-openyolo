@@ -23,6 +23,7 @@ import type {
   AcpDisconnectReason,
 } from './client'
 import { AcpSessionService } from './service'
+import type { SlashSkill } from './userSkills'
 
 jest.mock('@agentclientprotocol/sdk/unstable', () => ({}))
 jest.mock('./process', () => ({
@@ -118,6 +119,9 @@ class FakeClient implements AcpClientPort {
   readonly agentInfo: Implementation
   readonly agentCapabilities: AgentCapabilities
   readonly requests: RequestRecord[] = []
+  readonly listSkills = jest.fn(
+    async (_cwd?: string): Promise<SlashSkill[]> => [],
+  )
   readonly notifications: Array<{ method: string; params: unknown }> = []
   private connected = false
   private hooks: AcpClientHooks | null = null
@@ -287,6 +291,10 @@ class FakeClient implements AcpClientPort {
 const services: AcpSessionService[] = []
 
 function makeService(...clients: FakeClient[]) {
+  return makeVaultService(APP, ...clients)
+}
+
+function makeVaultService(app: App, ...clients: FakeClient[]) {
   const remaining = [...clients]
   const createClient = jest.fn((_options: AcpClientOptions): FakeClient => {
     const client = remaining.shift()
@@ -294,7 +302,7 @@ function makeService(...clients: FakeClient[]) {
     return client
   })
   const service = new AcpSessionService(
-    APP,
+    app,
     () => SETTINGS,
     'test-version',
     undefined,
@@ -306,6 +314,62 @@ function makeService(...clients: FakeClient[]) {
 
 afterEach(async () => {
   await Promise.all(services.splice(0).map((service) => service.dispose()))
+})
+
+describe('ACP slash skill scope', () => {
+  it('uses the exact tab session directory and discards an old Vault result', async () => {
+    const firstCwd = 'D:\\Fixture\\Vault One'
+    const secondCwd = 'D:\\Fixture\\Vault Two'
+    let activeVault = firstCwd
+    const app = {
+      vault: { adapter: { getBasePath: () => activeVault } },
+    } as unknown as App
+    const firstClient = new FakeClient('first')
+    const secondClient = new FakeClient('second')
+    const { service, createClient } = makeVaultService(
+      app,
+      firstClient,
+      secondClient,
+    )
+    const first = await service.openHistoryTab('first-session', 'First')
+    expect(createClient.mock.calls[0][0].cwd).toBe(firstCwd)
+    expect(firstClient.requests).toContainEqual(
+      expect.objectContaining({
+        method: 'session/load',
+        params: { sessionId: 'first-session', cwd: firstCwd, mcpServers: [] },
+      }),
+    )
+    const scan = deferred<SlashSkill[]>()
+    firstClient.listSkills.mockReturnValueOnce(scan.promise)
+    const pending = service.listSkills(first, 'first-session')
+    expect(firstClient.listSkills).toHaveBeenCalledWith(firstCwd)
+    expect(await service.listSkills(first, 'wrong-session')).toEqual([])
+    expect(firstClient.listSkills).toHaveBeenCalledTimes(1)
+
+    activeVault = secondCwd
+    scan.resolve([{ id: 'first-skill', name: 'First Vault', scope: 'vault' }])
+    expect(await pending).toEqual([])
+    await service.listSkills(first, 'first-session')
+    expect(firstClient.listSkills).toHaveBeenLastCalledWith(undefined)
+
+    await service.restart()
+    const second = await service.openHistoryTab('second-session', 'Second')
+    secondClient.listSkills.mockResolvedValueOnce([
+      { id: 'second-skill', name: 'Second Vault', scope: 'vault' },
+    ])
+    expect(await service.listSkills(second, 'second-session')).toEqual([
+      { id: 'second-skill', name: 'Second Vault', scope: 'vault' },
+    ])
+    expect(secondClient.listSkills).toHaveBeenCalledWith(secondCwd)
+    expect(secondClient.countRequests('session/prompt')).toBe(0)
+
+    const closingScan = deferred<SlashSkill[]>()
+    secondClient.listSkills.mockReturnValueOnce(closingScan.promise)
+    const closing = service.listSkills(second, 'second-session')
+    await service.closeTab(second)
+    closingScan.resolve([{ id: 'stale', name: 'Stale Vault', scope: 'vault' }])
+    expect(await closing).toEqual([])
+  })
 })
 
 describe('ACP forks and OpenCode child sessions', () => {

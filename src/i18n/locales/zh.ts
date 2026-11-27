@@ -26,6 +26,7 @@ export const zh: TranslationKeys = {
     slashSuggestions: '斜杠建议',
     slashCommands: '命令',
     slashSkills: '技能',
+    slashVaultScope: '笔记库',
     attachedImage: '已附加图片',
     attachedAudio: '已附加音频',
     contentTruncated: '内容预览已截断。',

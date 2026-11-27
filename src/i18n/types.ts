@@ -26,6 +26,7 @@ export type TranslationKeys = {
     slashSuggestions: string
     slashCommands: string
     slashSkills: string
+    slashVaultScope: string
     attachedImage: string
     attachedAudio: string
     contentTruncated: string

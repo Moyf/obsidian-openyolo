@@ -40,9 +40,22 @@ If OpenYOLO cannot find opencode, set its executable path in the plugin settings
 
 With native Windows OpenCode V2 connected, type `/` at the start of the draft or after whitespace, then type part of a skill ID. Use **↑/↓** and **Enter** or **Tab** to insert a highlighted `[skill:ID]` reference at the caret. **Esc** closes the picker; **Backspace** at the reference or **Undo** removes it. Choosing a result does not send anything. At the draft head, **Commands** and **Skills** are separate, even if both contain the same name.
 
-The picker reads bounded metadata from the user skill directories, in [OpenCode order](https://opencode.ai/docs/skills#precedence): `.claude/skills`, `.agents/skills`, then the OpenCode user config's `skill` and `skills` directories. It supports ordinary files, direct local manifest links, and per-skill junctions or symlinks to a local directory with a regular `SKILL.md`. It does not scan linked roots or groups, remote shares, project/vault locations, or extra configured catalogs. The picker supports IDs up to 128 letters, marks, digits, dots, underscores, or hyphens, and standard native `opencode`/`opencode2` Windows launches with no extra ACP arguments.
+The picker reads bounded frontmatter metadata from standard user directories and the exact Vault root used for this ACP session (or its first session setup for a new draft). It does not use the active note, search Vault ancestors, or follow extra configured catalogs. Rows marked **Vault** come from that Vault. IDs are case-sensitive and come from the root Markdown filename or the folder containing `SKILL.md`, not the frontmatter name. The picker supports IDs up to 128 letters, marks, digits, dots, underscores, or hyphens, and standard native `opencode`/`opencode2` Windows launches with no extra ACP arguments.
 
-On send, OpenYOLO asks OpenCode to load the exact selected IDs through the normal text prompt. The plugin does not send skill contents or bypass OpenCode permissions. Genuine leading commands still follow OpenCode's rules; commands such as `/compact` may ignore their arguments.
+For duplicate IDs, the last source in this [OpenCode V2 order](https://opencode.ai/docs/skills#precedence) wins among the scanned definitions:
+
+1. User `.claude/skills`, then Vault `.claude/skills`.
+2. User `.agents/skills`, then Vault `.agents/skills`.
+3. The OpenCode user config's `skill`, then `skills`.
+4. Vault `.opencode/skill`, then `.opencode/skills`.
+
+To override a user OpenCode skill in one Vault, put the same ID in that Vault's `.opencode/skills`; a Vault `.claude` or `.agents` definition does not beat the user OpenCode config. OpenCode may still resolve additional or higher-priority definitions (for example, explicitly configured skill sources), which the picker does not inspect.
+
+The picker does not traverse linked roots, linked groups, link chains, or network shares. Vault links must use a single hop to a target inside the same Vault: a linked manifest file or a per-skill directory junction/symlink with an ordinary `SKILL.md`. Vault manifests with multiple hard links are skipped. User skill links retain their existing local-target support. Each source is limited to six directory levels, 2,048 entries, 256 manifests, and an 8 KiB frontmatter prefix per manifest.
+
+[OpenCode V2.4.1 ACP](https://github.com/anomalyco/opencode/blob/v2.4.1/packages/cli-rs/crates/acp/src/agent.rs) exposes commands but no supported skill-list request, skill prompt block, or skill activation request. On send, OpenYOLO makes an explicit **text request** to load the exact selected IDs; it does not send bodies or bypass permissions, and loading is not guaranteed. Genuine leading ACP commands still follow OpenCode's rules; commands such as `/compact` may ignore their arguments.
+
+A future structured integration should prefer an advertised ACP capability for the current session and keep this text fallback for older peers. An explicitly chosen, documented OpenCode backend could offer a session-scoped metadata catalog separately, but would need its own connection/authentication design and would not by itself provide structured ACP activation. OpenYOLO does not use its ACP child's private server API.
 
 ## Access and permissions
 

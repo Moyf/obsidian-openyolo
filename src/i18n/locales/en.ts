@@ -26,6 +26,7 @@ export const en: TranslationKeys = {
     slashSuggestions: 'Slash suggestions',
     slashCommands: 'Commands',
     slashSkills: 'Skills',
+    slashVaultScope: 'Vault',
     attachedImage: 'Attached image',
     attachedAudio: 'Attached audio',
     contentTruncated: 'Content preview truncated.',

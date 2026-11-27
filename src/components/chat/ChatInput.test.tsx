@@ -2,6 +2,8 @@
 import { act } from 'react'
 import { type Root, createRoot } from 'react-dom/client'
 
+import type { SlashSkill } from '../../core/acp/userSkills'
+
 import ChatInput from './ChatInput'
 
 jest.mock('../../contexts/input-history-context', () => ({
@@ -28,13 +30,30 @@ describe('chat composer', () => {
   let root: Root
   let textarea: HTMLTextAreaElement
   let readers: FileReader[]
-  const loadUserSkills = jest.fn(async () => [
-    { id: 'compact', name: 'Synthetic compact skill' },
+  const loadSkills = jest.fn(async (): Promise<SlashSkill[]> => [
+    { id: 'compact', name: 'Synthetic compact skill', scope: 'vault' },
     { id: 'Review', name: 'Synthetic review skill' },
   ])
   const submit = jest.fn<Promise<'accepted' | 'failed'>, unknown[]>(
     async () => 'accepted',
   )
+
+  function render(loader = loadSkills as () => Promise<SlashSkill[]>) {
+    root.render(
+      <ChatInput
+        running={false}
+        disabled={false}
+        commands={[{ name: 'compact', description: 'Compact the session' }]}
+        loadSkills={loader}
+        mode={null}
+        configOptions={[]}
+        onModeChange={jest.fn()}
+        onConfigOptionChange={jest.fn()}
+        onSubmit={submit}
+        onCancel={jest.fn()}
+      />,
+    )
+  }
 
   beforeEach(async () => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -62,22 +81,7 @@ describe('chat composer', () => {
     host = document.createElement('div')
     document.body.appendChild(host)
     root = createRoot(host)
-    await act(async () => {
-      root.render(
-        <ChatInput
-          running={false}
-          disabled={false}
-          commands={[{ name: 'compact', description: 'Compact the session' }]}
-          loadUserSkills={loadUserSkills}
-          mode={null}
-          configOptions={[]}
-          onModeChange={jest.fn()}
-          onConfigOptionChange={jest.fn()}
-          onSubmit={submit}
-          onCancel={jest.fn()}
-        />,
-      )
-    })
+    await act(async () => render())
     textarea = host.querySelector('textarea')!
     await act(async () => changeDraft('Test image attachment'))
   })
@@ -184,6 +188,8 @@ describe('chat composer', () => {
         group.getAttribute('aria-label'),
       ),
     ).toEqual(['chat.slashCommands', 'chat.slashSkills'])
+    expect(options()[0].textContent).not.toContain('chat.slashVaultScope')
+    expect(options()[1].textContent).toContain('chat.slashVaultScope')
     await act(async () => pressKey('ArrowDown'))
     expect(options()[1].getAttribute('aria-selected')).toBe('true')
     await act(async () => pressKey('Tab'))
@@ -195,6 +201,41 @@ describe('chat composer', () => {
     expect(submit).not.toHaveBeenCalled()
     await act(async () => pressEnter())
     expect(submit).toHaveBeenCalledWith('[skill:compact]', [], [], ['compact'])
+  })
+
+  it('hides the previous catalog and ignores late results after a session switch', async () => {
+    await act(async () => changeDraft('/rev'))
+    expect(options()[0].textContent).toContain('Synthetic review skill')
+
+    let resolveOld!: (items: SlashSkill[]) => void
+    let resolveNew!: (items: SlashSkill[]) => void
+    await act(async () =>
+      render(
+        () =>
+          new Promise((resolve) => {
+            resolveOld = resolve
+          }),
+      ),
+    )
+    expect(options()).toHaveLength(0)
+    await act(async () =>
+      render(
+        () =>
+          new Promise((resolve) => {
+            resolveNew = resolve
+          }),
+      ),
+    )
+    await act(async () =>
+      resolveNew([{ id: 'review-new', name: 'New Vault', scope: 'vault' }]),
+    )
+    await act(async () =>
+      resolveOld([{ id: 'review-old', name: 'Stale Vault', scope: 'vault' }]),
+    )
+    expect(options().map((option) => option.textContent)).toEqual([
+      '/review-new · New Vault · chat.slashVaultScope',
+    ])
+    expect(submit).not.toHaveBeenCalled()
   })
 
   it('preserves a multiline draft and deletes exactly the selected skill reference', async () => {

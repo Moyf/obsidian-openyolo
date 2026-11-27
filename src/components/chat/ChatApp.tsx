@@ -207,6 +207,7 @@ export default function ChatApp({ onOpenSettings }: ChatAppProps) {
         <SessionPanel
           key={tabId}
           tabId={tabId}
+          availability={availability}
           viewedChild={viewedChild}
           onViewChild={setViewedChild}
         />

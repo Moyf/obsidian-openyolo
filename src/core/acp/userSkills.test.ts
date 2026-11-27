@@ -1,8 +1,19 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import fs, {
+  link,
+  mkdir,
+  mkdtemp,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, parse } from 'node:path'
 
-import { discoverUserSkills, userSkillRoots } from './userSkills'
+import {
+  discoverSlashSkills,
+  nativeVaultSkillDirectory,
+  userSkillRoots,
+} from './userSkills'
 
 describe('native V2 user skill locations', () => {
   const launch = {
@@ -52,14 +63,29 @@ describe('native V2 user skill locations', () => {
       expect(userSkillRoots({ ...launch, ...other })).toEqual([])
     }
   })
+
+  it('uses only the exact agreed native Vault directory', () => {
+    expect(nativeVaultSkillDirectory(launch.cwd, launch.cwd)).toBe(launch.cwd)
+    expect(nativeVaultSkillDirectory(launch.cwd, 'H:\\other')).toBeUndefined()
+    for (const cwd of [
+      '\\\\remote\\share\\vault',
+      '\\\\?\\UNC\\remote\\share\\vault',
+      'H:relative',
+      'H:\\vault\\.. \\other',
+      'H:\\vault:stream',
+    ]) {
+      expect(nativeVaultSkillDirectory(cwd, cwd)).toBeUndefined()
+    }
+  })
 })
 
-describe('bounded user skill metadata', () => {
+describe('bounded slash skill metadata', () => {
   let temp: string
   beforeEach(async () => {
     temp = await mkdtemp(join(tmpdir(), 'openyolo-skill-test-'))
   })
   afterEach(async () => {
+    jest.restoreAllMocks()
     await rm(temp, { recursive: true, force: true })
   })
 
@@ -95,7 +121,7 @@ describe('bounded user skill metadata', () => {
     const roots = ['claude', 'agents', 'missing', 'config'].map((name) =>
       join(temp, name),
     )
-    const found = await discoverUserSkills(roots)
+    const found = await discoverSlashSkills(roots)
     expect(found).toHaveLength(3)
     expect(found).toContainEqual({
       id: 'Review',
@@ -135,9 +161,193 @@ describe('bounded user skill metadata', () => {
     const roots = ['skills', 'linked-root', 'linked-root/leaf'].map((name) =>
       join(temp, name),
     )
-    expect(await discoverUserSkills(roots)).toEqual([
+    expect(await discoverSlashSkills(roots)).toEqual([
       { id: 'local-alias', name: 'Local installed skill' },
       { id: 'normal', name: 'normal' },
     ])
   })
+
+  const userRoots = () =>
+    [
+      'user/claude',
+      'user/agents',
+      'user/config/skill',
+      'user/config/skills',
+    ].map((root) => join(temp, root))
+
+  it('interleaves exact Vault roots in V2 order and never scans an ancestor or nested vault', async () => {
+    async function named(file: string, name: string) {
+      await fixture(`${file}.md`, `---\nname: ${name}\n---\n`)
+    }
+    await named('user/claude/shared', 'User Claude')
+    await named('library/vault/.claude/skills/shared', 'Vault Claude')
+    await named('library/vault/.claude/skills/claude-only', 'Vault Claude')
+    await named('user/agents/shared', 'User Agents')
+    await named('user/agents/other', 'User Agents')
+    await named('library/vault/.agents/skills/other', 'Vault Agents')
+    await named('library/vault/.agents/skills/config', 'Vault Agents')
+    await named('user/config/skills/config', 'User OpenCode')
+    await named('user/config/skills/Review', 'User OpenCode')
+    await named('library/vault/.opencode/skill/Review', 'Vault singular')
+    await named('library/vault/.opencode/skills/Review', 'Vault plural')
+    await named('library/vault/.opencode/skill/singular', 'Vault singular only')
+    await named(
+      'library/vault/.opencode/skills/lower/review/SKILL',
+      'Lower case',
+    )
+    await named('library/.opencode/skills/ancestor', 'Ancestor')
+    await named('library/vault/notes/.opencode/skills/descendant', 'Descendant')
+    await named('library/vault/.agents/skill/not-supported', 'Not supported')
+    await named('library/vault/skills/not-a-root', 'Not supported')
+    await named('second/.opencode/skills/Review', 'Second Vault')
+
+    const first = await discoverSlashSkills(
+      userRoots(),
+      join(temp, 'library/vault'),
+    )
+    expect(
+      Object.fromEntries(
+        first.map(({ id, name, scope }) => [id, [name, scope]]),
+      ),
+    ).toEqual({
+      shared: ['User Agents', undefined],
+      'claude-only': ['Vault Claude', 'vault'],
+      other: ['Vault Agents', 'vault'],
+      config: ['User OpenCode', undefined],
+      Review: ['Vault plural', 'vault'],
+      review: ['Lower case', 'vault'],
+      singular: ['Vault singular only', 'vault'],
+    })
+    const second = await discoverSlashSkills(userRoots(), join(temp, 'second'))
+    expect(second.map(({ id }) => id).sort()).toEqual([
+      'Review',
+      'config',
+      'other',
+      'shared',
+    ])
+    expect(second).toContainEqual(
+      expect.objectContaining({
+        id: 'Review',
+        name: 'Second Vault',
+        scope: 'vault',
+      }),
+    )
+    expect(await discoverSlashSkills([], join(temp, 'second'))).toEqual([])
+    expect(await discoverSlashSkills(userRoots())).toContainEqual(
+      expect.objectContaining({ id: 'Review', name: 'User OpenCode' }),
+    )
+  })
+
+  it('supports only direct contained Vault links and skips malformed manifests', async () => {
+    const vault = join(temp, 'vault')
+    const root = join(vault, '.opencode', 'skills')
+    await fixture('vault/store/leaf/SKILL.md', '---\nname: Linked leaf\n---\n')
+    await fixture('vault/store/group/invisible/SKILL.md')
+    await fixture('vault/store/skills/invisible-ancestor/SKILL.md')
+    await fixture('vault-other/outside/SKILL.md')
+    await fixture('vault/.opencode/skills/ordinary/SKILL.md')
+    await fixture(
+      'vault/.opencode/skills/broken/SKILL.md',
+      '---\nname: [broken\n---\n',
+    )
+    await fixture('vault/.opencode/skills/type.md', '---\nname: 15\n---\n')
+    await fixture(
+      'vault/.opencode/skills/too-long.md',
+      `---\nname: ${'x'.repeat(9000)}\n---\n`,
+    )
+    await fixture('vault/.opencode/skills/wrong-case/skill.md')
+    await fixture('vault/.opencode/skills/illegal id.md')
+    await fixture('vault/.opencode/skills/1/2/3/4/5/6/7/SKILL.md')
+    await symlink(join(vault, 'store', 'leaf'), join(root, 'alias'), 'junction')
+    await symlink(
+      join(vault, 'store', 'leaf', 'SKILL.md'),
+      join(root, 'direct.md'),
+      'file',
+    )
+    await symlink(
+      join(temp, 'vault-other', 'outside', 'SKILL.md'),
+      join(root, 'escaped-file.md'),
+      'file',
+    )
+    await symlink(
+      join(vault, 'store', 'group'),
+      join(root, 'linked-group'),
+      'junction',
+    )
+    await symlink(
+      join(temp, 'vault-other', 'outside'),
+      join(root, 'escape'),
+      'junction',
+    )
+    await symlink(join(root, 'alias'), join(root, 'chain'), 'junction')
+    await symlink(
+      join(vault, 'store', 'group'),
+      join(vault, '.opencode', 'skill'),
+      'junction',
+    )
+    await symlink(join(vault, 'store'), join(vault, '.agents'), 'junction')
+    await link(
+      join(temp, 'vault-other', 'outside', 'SKILL.md'),
+      join(root, 'hardlink.md'),
+    )
+
+    const originalReadlink = fs.readlink
+    const networkLink = join(root, 'network')
+    await symlink(join(vault, 'store', 'leaf'), networkLink, 'junction')
+    const networkTarget =
+      process.platform === 'win32'
+        ? '\\\\?\\UNC\\never-contact.invalid\\share\\leaf'
+        : '//never-contact.invalid/share/leaf'
+    jest
+      .spyOn(fs, 'readlink')
+      .mockImplementation((path, options) =>
+        path === networkLink
+          ? Promise.resolve(networkTarget)
+          : originalReadlink(path, options),
+      )
+    const lstat = jest.spyOn(fs, 'lstat')
+    const found = await discoverSlashSkills(userRoots(), vault)
+    expect(found).toEqual([
+      expect.objectContaining({
+        id: 'alias',
+        name: 'Linked leaf',
+        scope: 'vault',
+      }),
+      expect.objectContaining({
+        id: 'direct',
+        name: 'Linked leaf',
+        scope: 'vault',
+      }),
+      { id: 'ordinary', name: 'ordinary', scope: 'vault' },
+    ])
+    expect(
+      lstat.mock.calls.map(([path]) => String(path)).join('\n'),
+    ).not.toMatch(/vault-other|never-contact/)
+    const vaultAlias = join(temp, 'linked-vault')
+    await symlink(vault, vaultAlias, 'junction')
+    expect(await discoverSlashSkills(userRoots(), vaultAlias)).toEqual([])
+  })
+
+  const windowsOnly = process.platform === 'win32' ? it : it.skip
+  windowsOnly(
+    'does not enter a mapped Vault drive that resolves to a network root',
+    async () => {
+      const vault = join(temp, 'vault')
+      await fixture('vault/.opencode/skills/would-leak.md')
+      const drive = parse(vault).root
+      const originalRealpath = fs.realpath
+      jest
+        .spyOn(fs, 'realpath')
+        .mockImplementation((path, options) =>
+          path === drive
+            ? Promise.resolve('\\\\never-contact.invalid\\share\\')
+            : originalRealpath(path, options),
+        )
+      const lstat = jest.spyOn(fs, 'lstat')
+      expect(await discoverSlashSkills(userRoots(), vault)).toEqual([])
+      expect(
+        lstat.mock.calls.map(([path]) => String(path)).join('\n'),
+      ).not.toContain(vault)
+    },
+  )
 })
