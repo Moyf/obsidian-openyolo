@@ -49,35 +49,53 @@ export function captureEditorSelection(
   }
 }
 
-type Request = {
-  snapshot: EditorSelectionSnapshot
-  source: 'open' | 'composer' | 'explicit'
+export function sameEditorSelection(
+  a: EditorSelectionSnapshot | null,
+  b: EditorSelectionSnapshot | null,
+): boolean {
+  return (
+    a === b ||
+    (a !== null &&
+      b !== null &&
+      a.path === b.path &&
+      a.text === b.text &&
+      a.lines?.[0] === b.lines?.[0] &&
+      a.lines?.[1] === b.lines?.[1])
+  )
 }
 
-/** One-shot delivery to this view, including its first React mount. */
-export class EditorSelectionInbox {
-  private pending: Request | null = null
-  private receiver: ((request: Request) => void) | null = null
-  private mounted = false
+export type EditorSelectionSource = {
+  subscribe: (listener: () => void) => () => void
+  getSnapshot: () => EditorSelectionSnapshot | null
+  /** Revalidate the source and take a synchronous snapshot at explicit send. */
+  read: () => EditorSelectionSnapshot | null
+}
 
-  offer(request: Request) {
-    if (this.receiver) this.receiver(request)
-    else if (!this.mounted) this.pending ??= request
+export class EditorSelectionStore implements EditorSelectionSource {
+  private snapshot: EditorSelectionSnapshot | null = null
+  private readonly listeners = new Set<() => void>()
+
+  constructor(private readonly refresh: () => void = () => {}) {}
+
+  getSnapshot = () => this.snapshot
+
+  read = () => {
+    this.refresh()
+    return this.snapshot
   }
 
-  discardPending() {
-    this.pending = null
-  }
-
-  connect(receiver: (request: Request) => void) {
-    this.mounted = true
-    this.receiver = receiver
-    const request = this.pending
-    this.discardPending()
-    if (request) receiver(request)
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
     return () => {
-      if (this.receiver === receiver) this.receiver = null
+      this.listeners.delete(listener)
     }
+  }
+
+  update(snapshot: EditorSelectionSnapshot | null, changedRange = false) {
+    if (!changedRange && sameEditorSelection(this.snapshot, snapshot)) return
+    if (this.snapshot === snapshot) return
+    this.snapshot = snapshot
+    for (const listener of this.listeners) listener()
   }
 }
 

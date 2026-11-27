@@ -20,6 +20,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react'
 
 import { useApp } from '../../contexts/app-context'
@@ -39,8 +40,9 @@ import {
   settleComposerDraft,
 } from './composer'
 import {
-  type EditorSelectionInbox,
   type EditorSelectionSnapshot,
+  type EditorSelectionSource,
+  EditorSelectionStore,
   selectionLineRange,
   selectionPreview,
 } from './editorSelection'
@@ -90,6 +92,8 @@ export type InputImage = {
 
 export type { AttachedNote }
 
+const emptySelectionSource = new EditorSelectionStore()
+
 type ChatInputProps = {
   running: boolean
   disabled: boolean
@@ -110,7 +114,7 @@ type ChatInputProps = {
   onCancel: () => void
   savingToNote?: boolean
   onSaveToNote?: () => void
-  selectionInbox?: EditorSelectionInbox
+  selectionSource?: EditorSelectionSource
 }
 
 function createAbortError(): Error {
@@ -230,7 +234,7 @@ function ChatInput({
   onCancel,
   savingToNote = false,
   onSaveToNote,
-  selectionInbox,
+  selectionSource = emptySelectionSource,
 }: ChatInputProps) {
   const app = useApp()
   const { t } = useLanguage()
@@ -272,9 +276,14 @@ function ChatInput({
   const composingRef = useRef(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const mirrorRef = useRef<HTMLDivElement>(null)
-  const [editorSelection, setEditorSelection] =
+  const [consumedSelection, setConsumedSelection] =
     useState<EditorSelectionSnapshot | null>(null)
-  const capturedSelection = useRef(false)
+  const liveSelection = useSyncExternalStore(
+    selectionSource.subscribe,
+    selectionSource.getSnapshot,
+  )
+  const editorSelection =
+    liveSelection === consumedSelection ? null : liveSelection
   const historyNavigation = useRef(new InputHistoryNavigation())
   const historyCaretRef = useRef<number | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -292,23 +301,6 @@ function ChatInput({
     setSlash(null)
     setText(value)
   }
-
-  useLayoutEffect(() => {
-    return selectionInbox?.connect(({ snapshot, source }) => {
-      const textarea = textareaRef.current
-      if (
-        !textarea ||
-        disabled ||
-        submittingRef.current ||
-        composingRef.current ||
-        capturedSelection.current ||
-        (source === 'open' && hasComposerText(textarea.value))
-      )
-        return
-      capturedSelection.current = true
-      setEditorSelection(snapshot)
-    })
-  }, [disabled, selectionInbox])
 
   const updateMention = (textarea: HTMLTextAreaElement) => {
     setMention(
@@ -689,9 +681,12 @@ function ChatInput({
           included ? [{ kind: 'vault-path', path: file.path }] : [],
         ),
       ]
-      const selection = omitSelection
-        ? undefined
-        : (editorSelection ?? undefined)
+      // The preview can be a frame behind; the explicit send cannot use it.
+      const selectionAtSend = selectionSource.read()
+      const selection =
+        omitSelection || selectionAtSend === consumedSelection
+          ? undefined
+          : (selectionAtSend ?? undefined)
       const result = references.length
         ? await onSubmit(
             trimmed,
@@ -707,8 +702,7 @@ function ChatInput({
       if (!mountedRef.current) return
       const settled = settleComposerDraft(draft, result)
       if (settled !== draft) {
-        capturedSelection.current = false
-        setEditorSelection(null)
+        setConsumedSelection(selectionAtSend)
         setOmitSelection(false)
         setPicked(new Map())
         historyNavigation.current.reset()

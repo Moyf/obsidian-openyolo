@@ -14,8 +14,8 @@ import type { ChatSessionState } from '../../types/chat'
 import ChatInput, { InputImage } from './ChatInput'
 import type { ComposerAttachment, SubmitResult } from './composer'
 import type {
-  EditorSelectionInbox,
   EditorSelectionSnapshot,
+  EditorSelectionSource,
 } from './editorSelection'
 import { FrameBatcher } from './frameBatcher'
 import TodoPanel from './PlanView'
@@ -58,7 +58,7 @@ type SessionPanelProps = {
   availability: AvailabilityState
   viewedChild: string | null
   onViewChild: (sessionId: string | null) => void
-  selectionInbox: EditorSelectionInbox
+  selectionSource: EditorSelectionSource
 }
 
 function SessionPanel({
@@ -66,7 +66,7 @@ function SessionPanel({
   availability,
   viewedChild,
   onViewChild,
-  selectionInbox,
+  selectionSource,
 }: SessionPanelProps) {
   const service = useSessionService()
   const inputHistory = useInputHistory()
@@ -221,7 +221,7 @@ function SessionPanel({
             onCancel={handleCancel}
             savingToNote={savingToNote}
             onSaveToNote={handleSaveToNote}
-            selectionInbox={child ? undefined : selectionInbox}
+            selectionSource={child ? undefined : selectionSource}
           />
         </div>
       </div>

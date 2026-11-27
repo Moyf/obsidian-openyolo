@@ -1,12 +1,12 @@
-import { ItemView, MarkdownView, WorkspaceLeaf } from 'obsidian'
+import { ItemView, WorkspaceLeaf } from 'obsidian'
 import React from 'react'
 import { Root, createRoot } from 'react-dom/client'
 
 import ChatApp from './components/chat/ChatApp'
 import {
-  EditorSelectionInbox,
-  captureEditorSelection,
-} from './components/chat/editorSelection'
+  LiveEditorSelection,
+  type SelectionOrigin,
+} from './components/chat/liveEditorSelection'
 import { AppProvider } from './contexts/app-context'
 import { InputHistoryProvider } from './contexts/input-history-context'
 import { LanguageProvider } from './contexts/language-context'
@@ -16,8 +16,9 @@ import YoloPlugin, { CHAT_VIEW_TYPE } from './main'
 import { YOLO_ICON_ID } from './yoloIcon'
 
 export class ChatView extends ItemView {
-  readonly selectionInbox = new EditorSelectionInbox()
   private root: Root | null = null
+  private selection: LiveEditorSelection | null = null
+  private stopSelection: (() => void) | null = null
 
   constructor(
     leaf: WorkspaceLeaf,
@@ -38,54 +39,37 @@ export class ChatView extends ItemView {
     return YOLO_ICON_ID
   }
 
-  onload() {
-    const doc = this.containerEl.ownerDocument
-    const isComposer = (target: EventTarget | null) => {
-      const textarea = this.contentEl.querySelector('.yolo-acp-textarea')
-      return textarea && target === textarea
-    }
-    const captureFrom = (from: EventTarget | null) => {
-      const view = this.app.workspace.getActiveViewOfType(MarkdownView)
-      const NodeType = doc.defaultView?.Node
-      if (
-        view?.getMode() !== 'source' ||
-        !NodeType ||
-        !(from instanceof NodeType)
-      )
-        return
-      // Only the editor being left can supply a selection. A blurred editor
-      // (including the last active note behind the sidebar) keeps its range.
-      const editorContent = view.contentEl.querySelector('.cm-content')
-      if (!editorContent?.contains(from)) return
-      const snapshot = captureEditorSelection(view.editor, view.file)
-      if (snapshot) this.selectionInbox.offer({ snapshot, source: 'composer' })
-    }
-    // Pointerdown precedes Obsidian activating the sidebar and blurring CM.
-    this.registerDomEvent(
-      doc,
-      'pointerdown',
-      (event) => {
-        if (event.button === 0 && isComposer(event.target))
-          captureFrom(doc.activeElement)
-      },
-      { capture: true },
-    )
-    // Direct keyboard/programmatic focus transfers have no pointer event.
-    this.registerDomEvent(
-      doc,
-      'focusout',
-      (event) => {
-        if (isComposer(event.relatedTarget)) captureFrom(event.target)
-      },
-      { capture: true },
-    )
+  routeSelection(origin: SelectionOrigin, explicit: boolean) {
+    this.selection?.route(origin, explicit)
   }
 
   async onOpen(): Promise<void> {
-    if (this.root) {
-      this.root.unmount()
-      this.root = null
+    this.closeComposer()
+    const { workspace } = this.app
+    const selection = new LiveEditorSelection(workspace, this)
+    this.selection = selection
+    const refs = [
+      workspace.on('active-leaf-change', (leaf) =>
+        selection.workspaceChanged(
+          leaf?.view instanceof ItemView ? leaf.view : null,
+        ),
+      ),
+      workspace.on('file-open', () => selection.workspaceChanged()),
+      workspace.on('layout-change', () => selection.workspaceChanged()),
+    ]
+    const stopMigration = this.containerEl.onWindowMigrated(() =>
+      selection.workspaceChanged(),
+    )
+    const stopEditor = this.plugin.selectionEvents.add(selection, () =>
+      this.closeComposer(),
+    )
+    this.stopSelection = () => {
+      stopEditor()
+      for (const ref of refs) workspace.offref(ref)
+      stopMigration()
+      selection.dispose()
     }
+    selection.workspaceChanged()
     const container = this.contentEl
     container.empty()
     container.addClass('yolo-chat-view')
@@ -105,7 +89,7 @@ export class ChatView extends ItemView {
               <InputHistoryProvider value={this.plugin.inputHistory}>
                 <ChatApp
                   onOpenSettings={() => this.plugin.openSettings()}
-                  selectionInbox={this.selectionInbox}
+                  selectionSource={selection.store}
                 />
               </InputHistoryProvider>
             </ServiceProvider>
@@ -116,8 +100,14 @@ export class ChatView extends ItemView {
   }
 
   async onClose(): Promise<void> {
-    this.selectionInbox.discardPending()
+    this.closeComposer()
+  }
+
+  private closeComposer() {
     this.root?.unmount()
     this.root = null
+    this.stopSelection?.()
+    this.stopSelection = null
+    this.selection = null
   }
 }

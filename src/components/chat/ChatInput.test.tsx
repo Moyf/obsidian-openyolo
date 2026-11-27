@@ -5,7 +5,10 @@ import { type Root, createRoot } from 'react-dom/client'
 import type { SlashSkill } from '../../core/acp/userSkills'
 
 import ChatInput from './ChatInput'
-import { EditorSelectionInbox } from './editorSelection'
+import {
+  type EditorSelectionSnapshot,
+  EditorSelectionStore,
+} from './editorSelection'
 import { visibleDraftText } from './skillReferences'
 
 const vaultFiles = [
@@ -56,7 +59,8 @@ describe('chat composer', () => {
   let root: Root
   let textarea: HTMLTextAreaElement
   let readers: FileReader[]
-  let selectionInbox: EditorSelectionInbox
+  let selectionSource: EditorSelectionStore
+  let readLatest: (() => void) | undefined
   const loadSkills = jest.fn(async (): Promise<SlashSkill[]> => [
     { id: 'compact', name: 'Synthetic compact skill', scope: 'vault' },
     { id: 'Review', name: 'Synthetic review skill' },
@@ -78,7 +82,7 @@ describe('chat composer', () => {
         onConfigOptionChange={jest.fn()}
         onSubmit={submit}
         onCancel={jest.fn()}
-        selectionInbox={selectionInbox}
+        selectionSource={selectionSource}
       />,
     )
   }
@@ -100,7 +104,8 @@ describe('chat composer', () => {
       revokeObjectURL: { configurable: true, value: jest.fn() },
     })
     readers = []
-    selectionInbox = new EditorSelectionInbox()
+    readLatest = undefined
+    selectionSource = new EditorSelectionStore(() => readLatest?.())
     jest
       .spyOn(FileReader.prototype, 'readAsDataURL')
       .mockImplementation(function (this: FileReader) {
@@ -187,9 +192,9 @@ describe('chat composer', () => {
       '.yolo-acp-note-chip.is-current .yolo-acp-note-chip__toggle',
     )
 
-  it('captures once from an empty draft, preserves the exact snapshot, and never submits on open', async () => {
+  it('updates the preview without moving composer focus or submitting, and consumes only the accepted selection', async () => {
     await act(async () => changeDraft(''))
-    await act(async () => selectionInbox.offer({ snapshot, source: 'open' }))
+    await act(async () => selectionSource.update(snapshot))
     expect(textarea.value).toBe('')
     expect(textarea.selectionStart).toBe(0)
     expect(selectionToggle()?.textContent).toBe('[L2-3] unsaved 末尾')
@@ -205,21 +210,16 @@ describe('chat composer', () => {
 
     await act(async () => {
       textarea.blur()
-      activeFile = vaultFiles[1]
-      selectionInbox.offer({
-        snapshot: { path: activeFile.path, text: 'later' },
-        source: 'explicit',
-      })
       changeDraft('Explain')
     })
     await act(async () => pressEnter())
     expect(submit).toHaveBeenCalledWith('Explain', [], [], snapshot)
     expect(textarea.value).toBe('')
     expect(selectionChip()).toBeNull()
+    await act(async () => selectionSource.update({ ...snapshot }))
+    expect(selectionChip()).toBeNull()
     const next = { path: 'Editor/Another.md', text: 'fresh selection' }
-    await act(async () =>
-      selectionInbox.offer({ snapshot: next, source: 'open' }),
-    )
+    await act(async () => selectionSource.update(next))
     expect(selectionToggle()?.textContent).toBe('fresh sele…')
     expect(selectionToggle()?.getAttribute('aria-label')).toBe(
       'fresh selection',
@@ -232,9 +232,7 @@ describe('chat composer', () => {
   it('keeps the selection when a submission fails and is retried', async () => {
     submit.mockResolvedValueOnce('failed')
     await act(async () => changeDraft('Keep my draft'))
-    await act(async () =>
-      selectionInbox.offer({ snapshot, source: 'explicit' }),
-    )
+    await act(async () => selectionSource.update(snapshot))
     await act(async () => pressEnter())
     expect(textarea.value).toBe('Keep my draft')
     expect(selectionChip()).not.toBeNull()
@@ -248,9 +246,10 @@ describe('chat composer', () => {
     const previewStart = '我👩🏽‍💻'
     const excerpt = `${previewStart}${'文'.repeat(60)}`
     await act(async () =>
-      selectionInbox.offer({
-        snapshot: { path: 'Private/Long.md', text: excerpt, lines: [12, 12] },
-        source: 'explicit',
+      selectionSource.update({
+        path: 'Private/Long.md',
+        text: excerpt,
+        lines: [12, 12],
       }),
     )
     const toggle = selectionToggle()
@@ -265,18 +264,14 @@ describe('chat composer', () => {
     )
   })
 
-  it('toggles selection independently and keeps the frozen excerpt without recapture', async () => {
+  it('keeps the selection toggle off across reselection and explicit clear independently of the whole note', async () => {
     submit.mockResolvedValueOnce('failed')
     activeFile = vaultFiles[0]
     settings.attachCurrentNote = true
     const literal = 'literal {selection}'
     await act(async () => changeDraft(literal, 3))
     textarea.setSelectionRange(3, 6)
-    await act(async () => selectionInbox.offer({ snapshot, source: 'open' }))
-    expect(selectionChip()).toBeNull()
-    await act(async () =>
-      selectionInbox.offer({ snapshot, source: 'composer' }),
-    )
+    await act(async () => selectionSource.update(snapshot))
     expect(currentChip()?.parentElement?.nextElementSibling).toBe(
       selectionChip(),
     )
@@ -294,14 +289,12 @@ describe('chat composer', () => {
     expect(textarea.value).toBe(literal)
     expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([3, 6])
     await act(async () => selectionToggle()?.click())
-    await act(async () =>
-      selectionInbox.offer({
-        snapshot: { path: 'Other.md', text: 'new text' },
-        source: 'composer',
-      }),
-    )
+    await act(async () => selectionSource.update(null))
+    expect(selectionChip()).toBeNull()
+    const next = { path: 'Other.md', text: 'new text' }
+    await act(async () => selectionSource.update(next))
     expect(selectionToggle()?.getAttribute('aria-pressed')).toBe('false')
-    expect(selectionToggle()?.textContent).toBe('[L2-3] unsaved 末尾')
+    expect(selectionToggle()?.textContent).toBe('new text')
     expect(currentChip()?.getAttribute('aria-pressed')).toBe('true')
     expect(textarea.value).toBe(literal)
     expect([textarea.selectionStart, textarea.selectionEnd]).toEqual([3, 6])
@@ -317,17 +310,62 @@ describe('chat composer', () => {
       literal,
       [],
       [{ path: 'Ideas/Shared.md', name: 'Shared' }],
-      snapshot,
+      next,
     )
+  })
+
+  it('re-reads at explicit send and freezes the exact source and excerpt against later updates', async () => {
+    await act(async () => selectionSource.update(snapshot))
+    const newest: EditorSelectionSnapshot = {
+      path: 'Editor/Latest.md',
+      text: '\t changed in memory\n尾 ',
+      lines: [5, 6],
+    }
+    readLatest = () => selectionSource.update(newest)
+    let accept!: (result: 'accepted') => void
+    submit.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          accept = resolve
+        }),
+    )
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenCalledWith('Test image attachment', [], [], newest)
+    readLatest = undefined
+    await act(async () => selectionSource.update(snapshot))
+    await act(async () => accept('accepted'))
+    expect(selectionToggle()?.textContent).toBe('[L2-3] unsaved 末尾')
+    expect(submit).toHaveBeenCalledTimes(1)
+  })
+
+  it('omits a stale preview if the source clears before its next frame', async () => {
+    await act(async () => selectionSource.update(snapshot))
+    readLatest = () => selectionSource.update(null)
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenCalledWith('Test image attachment', [], [])
+    expect(selectionChip()).toBeNull()
+  })
+
+  it('resets a muted selection after acceptance without reattaching the same range', async () => {
+    await act(async () => selectionSource.update(snapshot))
+    await act(async () => selectionToggle()?.click())
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenLastCalledWith('Test image attachment', [], [])
+    await act(async () => selectionSource.update({ ...snapshot }))
+    expect(selectionChip()).toBeNull()
+
+    await act(async () => changeDraft('New draft'))
+    await act(async () => pressEnter())
+    expect(submit).toHaveBeenLastCalledWith('New draft', [], [])
+    await act(async () => selectionSource.update({ ...snapshot }, true))
+    expect(selectionToggle()?.getAttribute('aria-pressed')).toBe('true')
   })
 
   it('keeps selection when the whole note is removed or automatic attachment is disabled', async () => {
     activeFile = vaultFiles[0]
     settings.attachCurrentNote = true
     await act(async () => changeDraft('Use {selection} literally'))
-    await act(async () =>
-      selectionInbox.offer({ snapshot, source: 'explicit' }),
-    )
+    await act(async () => selectionSource.update(snapshot))
     await act(async () => currentChip()?.click())
     expect(currentChip()?.getAttribute('aria-pressed')).toBe('false')
     expect(selectionChip()).not.toBeNull()
@@ -347,7 +385,7 @@ describe('chat composer', () => {
     activeFile = vaultFiles[0]
     settings.attachCurrentNote = true
     await act(async () => changeDraft(''))
-    await act(async () => selectionInbox.offer({ snapshot, source: 'open' }))
+    await act(async () => selectionSource.update(snapshot))
     await act(async () => {
       textarea.dispatchEvent(
         new CompositionEvent('compositionstart', { bubbles: true }),
@@ -801,9 +839,7 @@ describe('chat composer', () => {
   })
 
   it('keeps text and path-only mentions with an exact selection when adding or deleting an inline skill', async () => {
-    await act(async () =>
-      selectionInbox.offer({ snapshot, source: 'explicit' }),
-    )
+    await act(async () => selectionSource.update(snapshot))
     const original = 'first\nuse /review afterward'
     await act(async () => changeDraft(original, original.indexOf('view')))
     expect(host.querySelector('[aria-label="chat.slashCommands"]')).toBeNull()

@@ -9,9 +9,10 @@ import {
 
 import { ChatView } from './ChatView'
 import {
-  type EditorSelectionSnapshot,
-  captureEditorSelection,
-} from './components/chat/editorSelection'
+  EditorSelectionEvents,
+  type SelectionOrigin,
+  selectionOrigin,
+} from './components/chat/liveEditorSelection'
 import { addMarkdownCopyButtons } from './components/chat/markdownCopy'
 import { syncAgentsMd } from './core/acp/agentsMd'
 import type { AcpSessionService } from './core/acp/service'
@@ -35,6 +36,7 @@ type PluginData = YoloSettings & { inputHistory: readonly string[] }
 
 export default class YoloPlugin extends Plugin {
   settings: YoloSettings = DEFAULT_SETTINGS
+  readonly selectionEvents = new EditorSelectionEvents()
   readonly inputHistory = new InputHistory(() => this.savePluginData())
   private sessionService: AcpSessionService | null = null
   private settingsListeners = new Set<(settings: YoloSettings) => void>()
@@ -79,9 +81,12 @@ export default class YoloPlugin extends Plugin {
         void this.saveSettings(next)
       },
     )
-    void this.syncAgentsMdNow()
+    // Startup must not inspect AGENTS.md when management is off. A settings
+    // change can still intentionally request cleanup through the sync path.
+    if (this.settings.manageAgentsMd) void this.syncAgentsMdNow()
 
     addIcon(YOLO_ICON_ID, YOLO_ICON_SVG)
+    this.registerEditorExtension(this.selectionEvents.extension())
     this.registerView(
       CHAT_VIEW_TYPE,
       (leaf: WorkspaceLeaf) => new ChatView(leaf, this),
@@ -115,23 +120,28 @@ export default class YoloPlugin extends Plugin {
         }
         if (info.file?.extension !== 'md' || !editor.somethingSelected())
           return false
-        if (!checking)
-          this.openWithSelection(
-            captureEditorSelection(editor, info.file),
-            'explicit',
-          )
+        const origin = selectionOrigin(view)
+        if (!origin || origin.file !== info.file) return false
+        if (!checking) this.openWithSelection(origin, true)
         return true
       },
     })
     this.registerEvent(
       this.app.workspace.on('editor-menu', (menu, editor, info) => {
-        const snapshot = captureEditorSelection(editor, info.file)
-        if (!snapshot) return
+        const origin = selectionOrigin(
+          this.app.workspace.getActiveViewOfType(MarkdownView),
+        )
+        if (
+          origin?.editor !== editor ||
+          origin.file !== info.file ||
+          !editor.somethingSelected()
+        )
+          return
         menu.addItem((item) =>
           item
             .setTitle(t('commands.attachEditorSelectionMenu'))
             .setIcon(YOLO_ICON_ID)
-            .onClick(() => this.openWithSelection(snapshot, 'explicit')),
+            .onClick(() => this.openWithSelection(origin, true)),
         )
       }),
     )
@@ -148,6 +158,7 @@ export default class YoloPlugin extends Plugin {
 
   onunload() {
     this.unloading = true
+    this.selectionEvents.dispose()
     this.cancelConnectionRestart()
     this.settingTab?.dispose()
     this.unsubscribeActivityChange?.()
@@ -195,28 +206,22 @@ export default class YoloPlugin extends Plugin {
 
   private openChat() {
     const view = this.app.workspace.getActiveViewOfType(MarkdownView)
-    const snapshot =
-      view?.getMode() === 'source' && view.editor.hasFocus()
-        ? captureEditorSelection(view.editor, view.file)
-        : null
-    this.openWithSelection(snapshot, 'open')
+    this.openWithSelection(selectionOrigin(view))
   }
 
-  private openWithSelection(
-    snapshot: EditorSelectionSnapshot | null,
-    source: 'open' | 'explicit',
-  ) {
-    const request = snapshot ? { snapshot, source } : null
-    const existing = this.app.workspace.getLeavesOfType(CHAT_VIEW_TYPE)[0]
+  private openWithSelection(origin: SelectionOrigin | null, explicit = false) {
+    const doc = origin?.view.containerEl.ownerDocument
+    const existing = this.app.workspace
+      .getLeavesOfType(CHAT_VIEW_TYPE)
+      .find((leaf) => !doc || leaf.view.containerEl.ownerDocument === doc)
     if (existing?.view instanceof ChatView) {
-      // Target the current draft before yielding to a sidebar reveal.
-      if (request) existing.view.selectionInbox.offer(request)
+      if (origin) existing.view.routeSelection(origin, explicit)
       void this.app.workspace.revealLeaf(existing)
       return
     }
     void this.activateView().then((view) => {
-      if (request && !this.unloading) {
-        view?.selectionInbox.offer(request)
+      if (origin && !this.unloading) {
+        view?.routeSelection(origin, explicit)
       }
     })
   }

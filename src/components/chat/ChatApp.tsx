@@ -6,19 +6,19 @@ import { useSessionService } from '../../contexts/service-context'
 import type { AvailabilityState } from '../../core/acp/service'
 import type { HistorySessionInfo } from '../../types/chat'
 
-import type { EditorSelectionInbox } from './editorSelection'
+import type { EditorSelectionSource } from './editorSelection'
 import HeaderBar from './HeaderBar'
 import SessionPanel from './SessionPanel'
 import SetupBanner from './SetupBanner'
 
 type ChatAppProps = {
   onOpenSettings: () => void
-  selectionInbox: EditorSelectionInbox
+  selectionSource: EditorSelectionSource
 }
 
 export default function ChatApp({
   onOpenSettings,
-  selectionInbox,
+  selectionSource,
 }: ChatAppProps) {
   const service = useSessionService()
   const { t } = useLanguage()
@@ -133,15 +133,13 @@ export default function ChatApp({
   }, [activateSingleTab, closeStaleLoadedTab, service])
 
   const handleNew = useCallback(() => {
-    selectionInbox.discardPending()
     switchSequenceRef.current += 1
     targetSessionRef.current = null
     activateSingleTab(service.createTab())
-  }, [activateSingleTab, service, selectionInbox])
+  }, [activateSingleTab, service])
 
   const handleOpenHistory = useCallback(
     (session: HistorySessionInfo) => {
-      selectionInbox.discardPending()
       const sequence = ++switchSequenceRef.current
       targetSessionRef.current = session.sessionId
       const existingTabIds = new Set(service.listTabs().map((tab) => tab.tabId))
@@ -171,12 +169,11 @@ export default function ChatApp({
           }
         })
     },
-    [activateSingleTab, closeStaleLoadedTab, service, t, selectionInbox],
+    [activateSingleTab, closeStaleLoadedTab, service, t],
   )
 
   const handleFork = useCallback(() => {
     if (!tabId || forking) return
-    selectionInbox.discardPending()
     const sequence = ++switchSequenceRef.current
     const existingTabIds = new Set(service.listTabs().map((tab) => tab.tabId))
     setForking(true)
@@ -196,15 +193,7 @@ export default function ChatApp({
       .finally(() => {
         if (mountedRef.current) setForking(false)
       })
-  }, [
-    activateSingleTab,
-    closeStaleLoadedTab,
-    forking,
-    service,
-    t,
-    tabId,
-    selectionInbox,
-  ])
+  }, [activateSingleTab, closeStaleLoadedTab, forking, service, t, tabId])
 
   return (
     <div className="yolo-chat-container yolo-chat-container--sidebar">
@@ -226,7 +215,7 @@ export default function ChatApp({
           availability={availability}
           viewedChild={viewedChild}
           onViewChild={setViewedChild}
-          selectionInbox={selectionInbox}
+          selectionSource={selectionSource}
         />
       ) : null}
     </div>

@@ -1,7 +1,7 @@
 import type { Editor, TFile } from 'obsidian'
 
 import {
-  EditorSelectionInbox,
+  EditorSelectionStore,
   captureEditorSelection,
   selectionLineRange,
   selectionPreview,
@@ -54,32 +54,22 @@ describe('editor selection capture', () => {
     )
   })
 
-  it('delivers at most one initial request and does not forward it to another draft', () => {
-    const inbox = new EditorSelectionInbox()
-    const request = {
-      snapshot: { path: 'One.md', text: 'one' },
-      source: 'open' as const,
-    }
-    inbox.offer(request)
-    inbox.offer({
-      snapshot: { path: 'Two.md', text: 'two' },
-      source: 'explicit',
-    })
+  it('publishes only changes, including clear and an identical excerpt from a different range', () => {
+    const store = new EditorSelectionStore()
     const receiver = jest.fn()
-    inbox.connect(receiver)()
-    expect(receiver).toHaveBeenCalledTimes(1)
-    expect(receiver).toHaveBeenCalledWith(request)
-    inbox.offer(request)
-    inbox.connect(receiver)()
-    expect(receiver).toHaveBeenCalledTimes(1)
-  })
-
-  it('does not deliver a request discarded before the composer connects', () => {
-    const inbox = new EditorSelectionInbox()
-    inbox.offer({ snapshot: { path: 'One.md', text: 'one' }, source: 'open' })
-    inbox.discardPending()
-    const receiver = jest.fn()
-    inbox.connect(receiver)()
+    const source = { path: 'One.md', text: 'one' }
+    store.update(source)
+    const stop = store.subscribe(receiver)
+    store.update({ ...source })
     expect(receiver).not.toHaveBeenCalled()
+    expect(store.getSnapshot()).toBe(source)
+    store.update({ ...source }, true)
+    expect(receiver).toHaveBeenCalledTimes(1)
+    expect(store.getSnapshot()).not.toBe(source)
+    store.update(null)
+    expect(receiver).toHaveBeenCalledTimes(2)
+    stop()
+    store.update(source)
+    expect(receiver).toHaveBeenCalledTimes(2)
   })
 })
