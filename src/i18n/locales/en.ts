@@ -99,7 +99,6 @@ export const en: TranslationKeys = {
     copyFailed: 'Could not copy. Please try again.',
   },
   setup: {
-    desktopRequired: 'OpenYOLO requires Obsidian desktop.',
     notFound: 'opencode binary not found',
     notFoundHint:
       'Install opencode (https://opencode.ai) and make sure `opencode` is on PATH, or set the binary path in settings.',
@@ -120,6 +119,9 @@ export const en: TranslationKeys = {
     opencodeArgs: 'Extra ACP arguments',
     opencodeArgsDesc:
       'Additional arguments appended after `opencode acp`, one per line.',
+    trustedSkillRoots: 'Trusted skill directories',
+    trustedSkillRootsDesc:
+      'One local absolute path per line; permits Vault skill directory links into these directories.',
     backendRestartFailed:
       'Saved the connection settings, but restarting opencode failed.',
     behavior: 'Behavior',

@@ -69,7 +69,10 @@ export type AcpClientPort = {
   readonly isConnected: boolean
   connect(hooks: AcpClientHooks): Promise<void>
   agent(): AcpAgentPort
-  listSkills?(vaultCwd?: string): Promise<SlashSkill[]>
+  listSkills?(
+    vaultCwd?: string,
+    trustedRoots?: readonly string[],
+  ): Promise<SlashSkill[]>
   dispose(reason?: unknown): Promise<void>
 }
 
@@ -166,11 +169,15 @@ export class AcpClient implements AcpClientPort {
     return this.agentCapabilitiesValue
   }
 
-  async listSkills(vaultCwd?: string): Promise<SlashSkill[]> {
+  async listSkills(
+    vaultCwd?: string,
+    trustedRoots?: readonly string[],
+  ): Promise<SlashSkill[]> {
     if (!this.isConnected) return []
     return discoverSlashSkills(
       this.child?.userSkillRoots?.(this.agentInfo) ?? [],
       nativeVaultSkillDirectory(this.options.cwd, vaultCwd),
+      trustedRoots,
     )
   }
 

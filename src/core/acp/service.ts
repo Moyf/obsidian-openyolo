@@ -236,6 +236,10 @@ export class AcpSessionService {
     return cwd
   }
 
+  getVaultBasePath(): string {
+    return this.vaultCwd()
+  }
+
   private vaultDirectory(): string | undefined {
     const adapter = this.app.vault.adapter as { getBasePath?: () => string }
     return typeof adapter.getBasePath === 'function'
@@ -280,7 +284,10 @@ export class AcpSessionService {
       return []
     const generation = this.activeGeneration
     const cwd = this.skillDirectory(tab)
-    const skills = await client.listSkills?.(cwd)
+    const skills = await client.listSkills?.(
+      cwd,
+      this.getSettings().trustedSkillRoots,
+    )
     return this.tabs.get(tabId) === tab &&
       !tab.closed &&
       this.client === client &&
@@ -427,7 +434,7 @@ export class AcpSessionService {
     const client = this.createClient({
       configuredPath: settings.opencodePath,
       extraArgs: settings.opencodeArgs,
-      cwd: this.vaultCwd(),
+      cwd: this.getVaultBasePath(),
       clientName: 'openyolo',
       clientVersion: this.clientVersion,
     })
@@ -885,7 +892,7 @@ export class AcpSessionService {
         'session/load',
         {
           sessionId: child.info.sessionId,
-          cwd: this.vaultCwd(),
+          cwd: this.getVaultBasePath(),
           mcpServers: [],
         },
         { generation, signal: controller.signal },
@@ -1384,7 +1391,7 @@ export class AcpSessionService {
         await this.request<ListSessionsResponse>(
           'session/list',
           {
-            cwd: this.vaultCwd(),
+            cwd: this.getVaultBasePath(),
             cursor,
           },
           { generation },

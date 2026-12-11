@@ -1,6 +1,7 @@
 import {
   buildComposerAttachments,
   hasComposerText,
+  isAutoAttachedCurrentNote,
   settleComposerDraft,
 } from './composer'
 
@@ -72,4 +73,18 @@ describe('settleComposerDraft', () => {
       expect(settleComposerDraft(draft, result)).toBe(draft)
     },
   )
+})
+
+describe('isAutoAttachedCurrentNote', () => {
+  it('only reserves the active note while automatic attachment is enabled', () => {
+    expect(isAutoAttachedCurrentNote(true, 'current.md', 'current.md')).toBe(
+      true,
+    )
+    expect(isAutoAttachedCurrentNote(false, 'current.md', 'current.md')).toBe(
+      false,
+    )
+    expect(isAutoAttachedCurrentNote(true, 'current.md', 'other.md')).toBe(
+      false,
+    )
+  })
 })

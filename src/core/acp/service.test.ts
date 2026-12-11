@@ -60,6 +60,7 @@ const OPENCODE_CAPABILITIES: AgentCapabilities = {
 const SETTINGS: YoloSettings = {
   opencodePath: '',
   opencodeArgs: [],
+  trustedSkillRoots: [],
   defaultMode: 'build',
   showReasoning: true,
   debugLog: false,
@@ -446,7 +447,7 @@ describe('ACP slash skill scope', () => {
     const scan = deferred<SlashSkill[]>()
     firstClient.listSkills.mockReturnValueOnce(scan.promise)
     const pending = service.listSkills(first, 'first-session')
-    expect(firstClient.listSkills).toHaveBeenCalledWith(firstCwd)
+    expect(firstClient.listSkills).toHaveBeenCalledWith(firstCwd, [])
     expect(await service.listSkills(first, 'wrong-session')).toEqual([])
     expect(firstClient.listSkills).toHaveBeenCalledTimes(1)
 
@@ -454,7 +455,7 @@ describe('ACP slash skill scope', () => {
     scan.resolve([{ id: 'first-skill', name: 'First Vault', scope: 'vault' }])
     expect(await pending).toEqual([])
     await service.listSkills(first, 'first-session')
-    expect(firstClient.listSkills).toHaveBeenLastCalledWith(undefined)
+    expect(firstClient.listSkills).toHaveBeenLastCalledWith(undefined, [])
 
     await service.restart()
     const second = await service.openHistoryTab('second-session', 'Second')
@@ -464,7 +465,7 @@ describe('ACP slash skill scope', () => {
     expect(await service.listSkills(second, 'second-session')).toEqual([
       { id: 'second-skill', name: 'Second Vault', scope: 'vault' },
     ])
-    expect(secondClient.listSkills).toHaveBeenCalledWith(secondCwd)
+    expect(secondClient.listSkills).toHaveBeenCalledWith(secondCwd, [])
     expect(secondClient.countRequests('session/prompt')).toBe(0)
 
     const closingScan = deferred<SlashSkill[]>()

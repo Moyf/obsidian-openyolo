@@ -1,4 +1,4 @@
-import type { AttachedNote } from './NotePicker'
+export type AttachedNote = { path: string; name: string; absolute?: boolean }
 
 export type SubmitResult = 'accepted' | 'busy' | 'failed'
 
@@ -15,6 +15,14 @@ export type ComposerDraft<TImage, TNote, TExternalFile> = {
   notes: TNote[]
   externalFiles: TExternalFile[]
   omitCurrentNote: boolean
+}
+
+export function isAutoAttachedCurrentNote(
+  enabled: boolean,
+  activePath: string | null,
+  candidatePath: string,
+): boolean {
+  return enabled && activePath === candidatePath
 }
 
 export function buildComposerAttachments(

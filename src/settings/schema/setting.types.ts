@@ -10,6 +10,7 @@ export type ChatMode = 'plan' | 'build'
 export type YoloSettings = {
   opencodePath: string
   opencodeArgs: string[]
+  trustedSkillRoots: string[]
   defaultMode: ChatMode
   showReasoning: boolean
   debugLog: boolean
@@ -25,6 +26,7 @@ export type YoloSettings = {
 export const DEFAULT_SETTINGS: YoloSettings = {
   opencodePath: '',
   opencodeArgs: [],
+  trustedSkillRoots: [],
   defaultMode: 'build',
   showReasoning: true,
   debugLog: false,
@@ -53,6 +55,11 @@ export function normalizeSettings(
           (item): item is string => typeof item === 'string',
         )
       : DEFAULT_SETTINGS.opencodeArgs,
+    trustedSkillRoots: Array.isArray(source.trustedSkillRoots)
+      ? source.trustedSkillRoots.filter(
+          (item): item is string => typeof item === 'string',
+        )
+      : [],
     defaultMode:
       source.defaultMode === 'plan' || source.defaultMode === 'build'
         ? source.defaultMode

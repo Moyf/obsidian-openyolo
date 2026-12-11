@@ -98,7 +98,6 @@ export type TranslationKeys = {
     copyFailed: string
   }
   setup: {
-    desktopRequired: string
     notFound: string
     notFoundHint: string
     starting: string
@@ -116,6 +115,8 @@ export type TranslationKeys = {
     opencodePathDesc: string
     opencodeArgs: string
     opencodeArgsDesc: string
+    trustedSkillRoots: string
+    trustedSkillRootsDesc: string
     backendRestartFailed: string
     behavior: string
     attachCurrentNote: string

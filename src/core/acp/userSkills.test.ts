@@ -330,6 +330,47 @@ describe('bounded slash skill metadata', () => {
 
   const windowsOnly = process.platform === 'win32' ? it : it.skip
   windowsOnly(
+    'only discovers explicitly trusted external skill leaves',
+    async () => {
+      const vault = join(temp, 'vault')
+      const root = join(vault, '.claude', 'skills')
+      const trusted = join(temp, 'trusted')
+      await fixture('vault/.claude/skills/normal/SKILL.md')
+      await fixture('trusted/one/SKILL.md', '---\nname: Trusted\n---\n')
+      await fixture('trusted/two/SKILL.md')
+      await fixture('trusted-other/escape/SKILL.md')
+      await fixture('user/agents/one.md', '---\nname: Higher priority\n---\n')
+      await symlink(join(trusted, 'one'), join(root, 'one'), 'junction')
+      await symlink(join(trusted, 'two'), join(root, 'two'), 'junction')
+      await symlink(
+        join(temp, 'trusted-other', 'escape'),
+        join(root, 'escape'),
+        'junction',
+      )
+      await symlink(
+        join(temp, 'trusted-other'),
+        join(trusted, 'redirect'),
+        'junction',
+      )
+      await symlink(
+        join(trusted, 'redirect', 'escape'),
+        join(root, 'chain'),
+        'junction',
+      )
+      expect(
+        (await discoverSlashSkills(userRoots(), vault)).map((item) => item.id),
+      ).toEqual(['normal', 'one'])
+      const skills = await discoverSlashSkills(userRoots(), vault, [trusted])
+      expect(skills).toContainEqual({ id: 'two', name: 'two', scope: 'vault' })
+      expect(skills).toContainEqual({
+        id: 'one',
+        name: 'Higher priority',
+        description: undefined,
+      })
+      expect(skills.map((item) => item.id)).toEqual(['normal', 'one', 'two'])
+    },
+  )
+  windowsOnly(
     'does not enter a mapped Vault drive that resolves to a network root',
     async () => {
       const vault = join(temp, 'vault')

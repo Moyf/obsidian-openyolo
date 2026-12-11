@@ -98,7 +98,6 @@ export const zh: TranslationKeys = {
     copyFailed: '复制失败，请重试。',
   },
   setup: {
-    desktopRequired: 'OpenYOLO 仅支持 Obsidian 桌面端。',
     notFound: '未找到 opencode',
     notFoundHint:
       '请先安装 opencode（https://opencode.ai），确保 `opencode` 在 PATH 中，或在设置中指定二进制路径。',
@@ -117,6 +116,9 @@ export const zh: TranslationKeys = {
     opencodePathDesc: 'opencode 可执行文件的绝对路径，留空则从 PATH 解析。',
     opencodeArgs: '额外 ACP 参数',
     opencodeArgsDesc: '追加在 `opencode acp` 之后的参数，每行一个。',
+    trustedSkillRoots: '可信技能目录',
+    trustedSkillRootsDesc:
+      '每行一个本地绝对路径，允许库内技能目录链接指向这些目录。',
     backendRestartFailed: '连接设置已保存，但重启 opencode 失败。',
     behavior: '行为',
     attachCurrentNote: '自动附加当前笔记',

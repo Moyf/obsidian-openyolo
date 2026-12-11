@@ -1,11 +1,4 @@
-import {
-  MarkdownView,
-  Notice,
-  Platform,
-  Plugin,
-  WorkspaceLeaf,
-  addIcon,
-} from 'obsidian'
+import { MarkdownView, Notice, Plugin, WorkspaceLeaf, addIcon } from 'obsidian'
 
 import { ChatView } from './ChatView'
 import {
@@ -15,7 +8,7 @@ import {
 } from './components/chat/liveEditorSelection'
 import { addMarkdownCopyButtons } from './components/chat/markdownCopy'
 import { syncAgentsMd } from './core/acp/agentsMd'
-import type { AcpSessionService } from './core/acp/service'
+import { AcpSessionService } from './core/acp/service'
 import { InputHistory } from './core/inputHistory'
 import { getUiLanguage, loadLocale, t } from './i18n'
 import { sameConnectionSettings } from './settings/connectionSettings'
@@ -56,16 +49,8 @@ export default class YoloPlugin extends Plugin {
     await Promise.all([loadLocale('en'), loadLocale('zh')])
     await this.loadSettings()
 
-    if (!Platform.isDesktopApp) {
-      new Notice(
-        t('setup.desktopRequired', 'OpenYOLO requires Obsidian desktop.'),
-      )
-      return
-    }
-
     this.registerMarkdownPostProcessor(addMarkdownCopyButtons, -100)
 
-    const { AcpSessionService } = await import('./core/acp/service')
     this.sessionService = new AcpSessionService(
       this.app,
       () => this.settings,
@@ -188,7 +173,7 @@ export default class YoloPlugin extends Plugin {
 
   getSessionService(): AcpSessionService {
     if (!this.sessionService) {
-      throw new Error('Session service is unavailable on this platform')
+      throw new Error('Session service is not initialized')
     }
     return this.sessionService
   }
@@ -337,7 +322,6 @@ export default class YoloPlugin extends Plugin {
   }
 
   private async syncAgentsMdNow() {
-    if (!Platform.isDesktopApp) return
     try {
       await syncAgentsMd(
         this.app,

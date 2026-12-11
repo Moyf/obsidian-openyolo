@@ -136,6 +136,11 @@ export class YoloSettingTab extends PluginSettingTab {
             desc: t('settings.debugLogDesc'),
             control: { type: 'toggle', key: 'debugLog' },
           },
+          {
+            name: t('settings.trustedSkillRoots'),
+            desc: t('settings.trustedSkillRootsDesc'),
+            control: { type: 'textarea', key: 'trustedSkillRoots' },
+          },
         ],
       },
     ]
@@ -157,7 +162,8 @@ export class YoloSettingTab extends PluginSettingTab {
           String(value).trim() || DEFAULT_CHAT_LOG_FOLDER
         break
       case 'opencodeArgs':
-        next.opencodeArgs = String(value)
+      case 'trustedSkillRoots':
+        next[key] = String(value)
           .split('\n')
           .map((line) => line.trim())
           .filter(Boolean)

@@ -132,6 +132,7 @@ async function skillFile(file: string, vault?: string): Promise<string | null> {
 async function localLinkTarget(
   link: string,
   vault?: string,
+  trustedRoots: readonly string[] = [],
 ): Promise<string | null> {
   const target = await readlink(link)
   // Node may give the target of a Windows junction a drive namespace prefix.
@@ -149,8 +150,8 @@ async function localLinkTarget(
   // case-sensitive Windows directory cannot redirect to a case-only sibling.
   if (
     vault &&
-    (absolute === vault ||
-      !absolute.startsWith(vault.endsWith(sep) ? vault : vault + sep) ||
+    ((!inside(absolute, vault) &&
+      !trustedRoots.some((root) => inside(absolute, root))) ||
       (process.platform === 'win32' && !isPlainDrivePath(absolute)))
   )
     return null
@@ -159,11 +160,18 @@ async function localLinkTarget(
   return absolute
 }
 
-type Manifest = { logical: string; physical: string }
+function inside(path: string, root: string): boolean {
+  return (
+    path !== root && path.startsWith(root.endsWith(sep) ? root : root + sep)
+  )
+}
+
+type Manifest = { logical: string; physical: string; boundary?: string }
 
 async function locateManifests(
   root: string,
   vault?: string,
+  trustedRoots: readonly string[] = [],
 ): Promise<Manifest[]> {
   if (!(await plainDirectory(root))) return []
   const manifests: Manifest[] = []
@@ -175,7 +183,7 @@ async function locateManifests(
       if (vault && !(await plainDirectory(dirname(directory)))) continue
       const info = await lstat(directory)
       if (info.isSymbolicLink()) {
-        const target = await localLinkTarget(directory, vault)
+        const target = await localLinkTarget(directory, vault, trustedRoots)
         if (
           target &&
           (await lstat(target)).isDirectory() &&
@@ -186,7 +194,15 @@ async function locateManifests(
             (await lstat(physical)).isFile() &&
             basename(await realpath(physical)) === 'SKILL.md'
           ) {
-            manifests.push({ logical: join(directory, 'SKILL.md'), physical })
+            const boundary =
+              vault && !inside(target, vault)
+                ? trustedRoots.find((candidate) => inside(target, candidate))
+                : undefined
+            manifests.push({
+              logical: join(directory, 'SKILL.md'),
+              physical,
+              boundary,
+            })
           }
         }
         // A linked leaf may be an installed skill; never enumerate its target.
@@ -276,7 +292,7 @@ async function readHeader(handle: FileHandle): Promise<string | null> {
 }
 
 async function readManifest(
-  { logical, physical }: Manifest,
+  { logical, physical, boundary }: Manifest,
   vault?: string,
 ): Promise<SlashSkill | null> {
   const id =
@@ -285,6 +301,11 @@ async function readManifest(
       : basename(logical, '.md')
   if (!supportedId.test(id)) return null
   try {
+    if (
+      boundary &&
+      (!inside(physical, boundary) || !(await plainDirectory(boundary)))
+    )
+      return null
     if (vault && !(await plainDirectory(dirname(physical)))) return null
     const info = await lstat(physical)
     if (
@@ -334,10 +355,13 @@ async function readManifest(
 export async function discoverSlashSkills(
   roots: readonly string[],
   vaultDirectory?: string,
+  trustedDirectories: readonly string[] = [],
 ): Promise<SlashSkill[]> {
   const catalog = new Map<string, SlashSkill>()
   const scan = async (root: string, vault?: string) => {
-    const manifests = await locateManifests(root, vault).catch(() => [])
+    const manifests = await locateManifests(root, vault, trustedRoots).catch(
+      () => [],
+    )
     for (const file of manifests) {
       const skill = await readManifest(file, vault)
       if (skill)
@@ -349,6 +373,13 @@ export async function discoverSlashSkills(
     roots.length === 4 && vaultDirectory
       ? await verifiedVault(vaultDirectory).catch(() => undefined)
       : undefined
+  const trustedRoots: string[] = []
+  if (vault && process.platform === 'win32') {
+    for (const directory of trustedDirectories) {
+      const verified = await verifiedVault(directory).catch(() => undefined)
+      if (verified) trustedRoots.push(verified)
+    }
+  }
   if (vault) {
     // V2.4.1 registers compatibility sources by family (user, then project)
     // before the user and project OpenCode config directories.
